@@ -483,6 +483,50 @@ test("canvas operations reject malformed and ambiguous input", () => {
   );
 });
 
+test("canvas operations validate the optional placeBelow map", () => {
+  const upsertElements = [
+    { id: "shadow", type: "rectangle" },
+    { id: "node", type: "rectangle" }
+  ];
+  assert.deepEqual(
+    parseCanvasOperations({
+      upsertElements,
+      placeBelow: { shadow: "existing-1" }
+    }),
+    {
+      upsertElements,
+      deleteElementIds: [],
+      files: [],
+      placeBelow: { shadow: "existing-1" }
+    }
+  );
+  assert.deepEqual(parseCanvasOperations({ upsertElements }), {
+    upsertElements,
+    deleteElementIds: [],
+    files: []
+  });
+  const reject = (placeBelow: unknown, elements = upsertElements) =>
+    assert.throws(
+      () => parseCanvasOperations({ upsertElements: elements, placeBelow }),
+      /placeBelow/
+    );
+  reject("shadow");
+  reject(["shadow"]);
+  reject(null);
+  reject({ shadow: 1 });
+  reject({ shadow: "" });
+  reject({ missing: "existing-1" });
+  reject({ shadow: "shadow" });
+  const many = Array.from({ length: 65 }, (_, index) => ({
+    id: `n${index}`,
+    type: "rectangle"
+  }));
+  reject(
+    Object.fromEntries(many.map((element) => [element.id, "existing-1"])),
+    many
+  );
+});
+
 test("canvas context stays bounded and uses one targeting mode", () => {
   assert.deepEqual(
     parseCanvasContextRequest({ elementIds: ["image-1", "image-1"] }),
@@ -1177,6 +1221,12 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
       true
     );
     assert.equal(
+      controls.skills.some(
+        (skill) => skill.name === "drawsy-beautify-diagrams"
+      ),
+      true
+    );
+    assert.equal(
       controls.skills.some((skill) => skill.name === "drawsy-fast-diagrams"),
       true
     );
@@ -1468,6 +1518,16 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
           item.type === "mention" && item.name === chromePlugin.name
       ),
       true
+    );
+    assert.equal(
+      fastTurnRequest.params.input.some(
+        (item: { type?: string; name?: string }) =>
+          item.type === "skill" && item.name === "drawsy-beautify-diagrams" ||
+          (item as { text?: string }).text?.includes(
+            "Selected Drawsy skill \"drawsy-beautify-diagrams\""
+          ) === true
+      ),
+      false
     );
     const finishSlowApply = slowApplyControl.finish;
     assert.ok(finishSlowApply);
@@ -1814,11 +1874,16 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
     assert.equal(turn.params.input[0].type, "skill");
     assert.equal(turn.params.input[1].type, "mention");
     assert.equal(turn.params.input[1].path, "plugin://documents@openai-primary-runtime");
-    assert.match(turn.params.input[2].text, /Canvas context 1/);
-    assert.match(turn.params.input[2].text, /2 selected elements/);
-    assert.equal(turn.params.input[3].type, "localImage");
+    assert.equal(turn.params.input[2].type, "text");
+    assert.match(
+      turn.params.input[2].text,
+      /^Selected Drawsy skill "drawsy-beautify-diagrams":\n# Drawsy Beautify Diagrams/
+    );
+    assert.match(turn.params.input[3].text, /Canvas context 1/);
+    assert.match(turn.params.input[3].text, /2 selected elements/);
+    assert.equal(turn.params.input[4].type, "localImage");
     const previewPath = path
-      .relative(canonicalFolder, turn.params.input[3].path)
+      .relative(canonicalFolder, turn.params.input[4].path)
       .split(path.sep);
     assert.deepEqual(previewPath.slice(0, 4), [
       ".drawsy",
@@ -1828,10 +1893,10 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
     ]);
     assert.equal(previewPath.length, 5);
     assert.match(previewPath[4] ?? "", /^preview-selection-/);
-    assert.equal(turn.params.input[3].detail, "original");
-    assert.equal(turn.params.input[4].type, "localImage");
+    assert.equal(turn.params.input[4].detail, "original");
+    assert.equal(turn.params.input[5].type, "localImage");
     const sourcePath = path
-      .relative(canonicalFolder, turn.params.input[4].path)
+      .relative(canonicalFolder, turn.params.input[5].path)
       .split(path.sep);
     assert.deepEqual(sourcePath.slice(0, 4), [
       ".drawsy",
@@ -1841,11 +1906,11 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
     ]);
     assert.equal(sourcePath.length, 5);
     assert.match(sourcePath[4] ?? "", /^source-source-1-/);
-    assert.match(turn.params.input[5].text, /@gmail/);
-    assert.match(turn.params.input[5].text, /person@example\.com/);
-    assert.match(turn.params.input[5].text, /not require a tool call/);
+    assert.match(turn.params.input[6].text, /@gmail/);
+    assert.match(turn.params.input[6].text, /person@example\.com/);
+    assert.match(turn.params.input[6].text, /not require a tool call/);
     assert.doesNotMatch(JSON.stringify(turn.params.input), /connector-grant/);
-    assert.deepEqual(turn.params.input.slice(6), [
+    assert.deepEqual(turn.params.input.slice(7), [
       {
         type: "text",
         text: `Draw generation mode is ON for this turn. Fast Mode is off; normal structured canvas workflows are restored.\n- Use the user's requested canvas operation and the existing visual language. Artist roughness (1) for shapes/arrows and Excalifont (fontFamily 5) for text are adaptable defaults, not requirements.\n- This generation-mode selection does not itself enable native pointer drawing; that remains controlled separately for this turn.`,
@@ -1893,13 +1958,19 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
     assert.ok(
       drawTurn.params.input.some(
         (item: { type?: string; name?: string }) =>
-          item.type === "skill" && item.name === "drawsy-teaching-diagrams"
+          (item as { type?: string; text?: string }).type === "text" &&
+          ((item as { text?: string }).text || "").startsWith(
+            "Selected Drawsy skill \"drawsy-teaching-diagrams\""
+          )
       )
     );
     assert.ok(
       drawTurn.params.input.some(
         (item: { type?: string; name?: string }) =>
-          item.type === "skill" && item.name === "drawsy-browser-use"
+          (item as { type?: string; text?: string }).type === "text" &&
+          ((item as { text?: string }).text || "").startsWith(
+            "Selected Drawsy skill \"drawsy-browser-use\""
+          )
       )
     );
     assert.equal(

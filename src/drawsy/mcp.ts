@@ -344,7 +344,7 @@ if (surfaceKind === "canvas" || surfaceKind === "presentation") {
         tool: z.enum([
           "selection", "lasso", "rectangle", "ellipse", "diamond", "line",
           "arrow", "freedraw", "text", "eraser", "hand", "frame", "magicframe",
-          "embeddable", "laser", "bucketfill"
+          "embeddable", "laser", "bucketfill", "table"
         ]).optional().describe("Required for set_tool. Optional override for drag or gesture."),
         shapeKind: z.string().trim().min(1).max(128).optional()
           .describe("Optional shape variant when setting the rectangle tool."),
@@ -549,7 +549,7 @@ if (surfaceKind === "canvas" || surfaceKind === "presentation") {
     "apply_canvas_changes",
     {
       description:
-        "Apply a targeted change to the attached Drawsy canvas. Read the canvas first. New shapes and arrows default to artist roughness (roughness 1), and new text defaults to Excalifont (fontFamily 5) when those fields are omitted; other styles remain available. Follow explicit user choices and the existing visual language. In Fast Mode, use this tool to update or delete existing elements and clean up failed or intermediate work you created; upserts must reference live element IDs. Use render_diagram_code to create a whole diagram. Every successful call is visible on the live canvas immediately, and omitted elements remain unchanged. Apply work progressively as soon as each coherent change is ready: a small edit can be one quick call; a larger result should continue through structural anchors, connections, labels, and annotations instead of waiting to submit the whole composition at the end. Read the canvas again whenever the rendered result informs the next placement.",
+        "Apply a targeted change to the attached Drawsy canvas. Read the canvas first. New shapes and arrows default to artist roughness (roughness 1), and new text defaults to Excalifont (fontFamily 5) when those fields are omitted; other styles remain available. Follow explicit user choices and the existing visual language. In Fast Mode, use this tool to update or delete existing elements and clean up failed or intermediate work you created; upserts must reference live element IDs. Use render_diagram_code to create a whole diagram. Every successful call is visible on the live canvas immediately, and omitted elements remain unchanged. Apply work progressively as soon as each coherent change is ready: a small edit can be one quick call; a larger result should continue through structural anchors, connections, labels, and annotations instead of waiting to submit the whole composition at the end. Read the canvas again whenever the rendered result informs the next placement. Use placeBelow to insert a new element directly beneath an existing one, such as a shadow behind a node.",
       inputSchema: z.object({
         upsertElements: z
           .array(z.record(z.string(), z.unknown()))
@@ -557,11 +557,17 @@ if (surfaceKind === "canvas" || surfaceKind === "presentation") {
         deleteElementIds: z
           .array(z.string().min(1))
           .default([])
-          .describe("IDs of existing elements to delete.")
+          .describe("IDs of existing elements to delete."),
+        placeBelow: z
+          .record(z.string(), z.string())
+          .optional()
+          .describe(
+            "Map a new element id to an existing element id to insert the new element directly beneath it (for example a shadow or backdrop behind a node). The target's group and frame are respected; new elements not listed are added on top."
+          )
       }),
       annotations: { readOnlyHint: false, destructiveHint: false }
     },
-    async ({ upsertElements, deleteElementIds }) => {
+    async ({ upsertElements, deleteElementIds, placeBelow }) => {
       if (
         Buffer.byteLength(JSON.stringify(upsertElements), "utf8") >
         MAX_BODY_BYTES
@@ -581,7 +587,8 @@ if (surfaceKind === "canvas" || surfaceKind === "presentation") {
       try {
         const operations = parseCanvasOperations({
           upsertElements,
-          deleteElementIds
+          deleteElementIds,
+          placeBelow
         });
         await callBridge("apply", operations);
         return {

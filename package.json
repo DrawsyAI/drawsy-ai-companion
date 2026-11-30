@@ -1,6 +1,6 @@
 {
   "name": "@drawsy/companion",
-  "version": "0.1.41",
+  "version": "0.1.42",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.11.0",
@@ -60,6 +60,7 @@
     "asar": true,
     "asarUnpack": [
       "dist/drawsy/**/*.js",
+      "dist/drawsy/native/**/*",
       "skills/**/*"
     ],
     "files": [
@@ -68,6 +69,7 @@
       "skills/**/*",
       "build/icon.png",
       "build/companion-connection.svg",
+      "THIRD_PARTY_NOTICES.md",
       "package.json"
     ],
     "mac": {

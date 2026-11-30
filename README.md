@@ -198,6 +198,8 @@ Contributions must keep the local bridge loopback-only, preserve selected-folder
 
 MIT. See [`LICENSE`](LICENSE).
 
+**Oh My Pi attribution.** Companion's optional local word completion for other harnesses uses the Rust predictor from [Oh My Pi](https://github.com/can1357/oh-my-pi). Oh My Pi sessions use the installed harness's own autocomplete. See [third-party notices](THIRD_PARTY_NOTICES.md) for the pinned source, copyright, and bundled data provenance.
+
 ## Environment operation
 
 See [ENVIRONMENT.md](ENVIRONMENT.md) for explicit modes, local configuration, production boundaries, and verification rules.

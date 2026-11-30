@@ -11,6 +11,7 @@ import type { AgentEngine } from "./protocol.js";
 
 const requiredNames = new Set([
   "drawsy",
+  "drawsy-beautify-diagrams",
   "drawsy-browser-use",
   "drawsy-teaching-diagrams",
   "drawsy-fast-diagrams",

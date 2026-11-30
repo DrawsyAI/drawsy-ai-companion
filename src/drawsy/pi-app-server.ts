@@ -19,9 +19,10 @@ import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
 import {
+  autoLoadedBundledSkills,
   getDeveloperInstructions,
   loadBundledFastDiagramSkill,
-  loadBundledSkill
+  loadBundledSkillPrompt
 } from "./codex-app-server.js";
 import { availableOpenCodeSkills, discoverOpenCodeSkills } from "./opencode-app-server.js";
 import {
@@ -380,9 +381,14 @@ export class PiRpcProcess {
     child.stdout.on("data", (chunk: Buffer) => this.consumeStdout(chunk));
     child.stderr.on("data", (chunk: Buffer) => this.consumeStderr(chunk));
     child.once("error", (error) => this.fail(error));
-    child.once("exit", (code, signal) => {
+    // Wait for stderr to drain before classifying a startup failure.
+    child.once("close", (code, signal) => {
       if (this.closed) return;
-      const error = new Error(`${this.label} exited before the session closed (${signal || code || "unknown"}).`);
+      const missingModel = this.engine === "omp" && this.protocolReadyResolve !== null &&
+        /No default model selected\./.test(`${this.stderrTail}${this.stderrBuffer}`);
+      const error = new Error(missingModel
+        ? "OMP has no default model available. Connect a provider in Harness Control, then select a model in OMP and try again."
+        : `${this.label} exited before the session closed (${signal ?? code ?? "unknown"}).`);
       this.fail(error);
       this.onExit(error);
     });
@@ -745,6 +751,7 @@ export class PiAppServer {
   private drawsyToolsReady = false;
   private ompHostToolsReady = false;
   private turnActive = false;
+  private wordPredictionPending = false;
   private closed = false;
   private closePromise: Promise<void> | null = null;
 
@@ -1030,9 +1037,11 @@ export class PiAppServer {
 
     const fastMode = generationMode === "fast";
     const nativeCanvasDrawMode = drawMode && !fastMode;
-    const skills = fastMode
+    const selectedSkills = fastMode
       ? tags.skills.filter((skill) => skill.name !== "drawsy-teaching-diagrams" && skill.name !== "drawsy-fast-diagrams")
       : tags.skills;
+    const autoSkills = await autoLoadedBundledSkills(this.session.surfaceKind, generationMode, selectedSkills);
+    const skills = [...selectedSkills, ...autoSkills];
     const availableSkills = await this.availableSkills();
     for (const selected of skills) {
       if (!availableSkills.some((option) => option.name === selected.name && option.path === selected.path)) {
@@ -1040,7 +1049,7 @@ export class PiAppServer {
       }
     }
     const skillBodies = await Promise.all(skills.map(async (skill) => {
-      const bundled = await loadBundledSkill(skill.name);
+      const bundled = await loadBundledSkillPrompt(skill);
       if (bundled !== null) return bundled;
       const content = await readFile(skill.path, "utf8");
       return content.replace(/^---\r?\n[\s\S]*?\r?\n---\s*/, "").trim();
@@ -1107,6 +1116,28 @@ export class PiAppServer {
   async interruptTurn() {
     if (!this.rpc || !this.turnActive) throw new Error(`No ${this.label} turn is running.`);
     await this.rpc.request("abort");
+  }
+
+  async predictWord(text: string): Promise<string | null> {
+    const rpc = this.rpc;
+    if (this.engine !== "omp" || !rpc || this.wordPredictionPending) return null;
+    this.wordPredictionPending = true;
+    try {
+      const result = await rpc.request<{ suffix?: unknown }>(
+        "predict_word",
+        { text, cursor: text.length },
+        1500
+      );
+      const suffix = result?.suffix;
+      return typeof suffix === "string" && /^[\p{L}\p{M}'’-]{1,80}$/u.test(suffix)
+        ? suffix
+        : null;
+    } catch {
+      // Older OMP versions and unavailable prediction engines are optional.
+      return null;
+    } finally {
+      this.wordPredictionPending = false;
+    }
   }
 
   async steerTurn(message: string) {

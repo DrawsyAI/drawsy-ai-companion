@@ -1,0 +1,10 @@
+[package]
+name = "drawsy-word-predictor"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+omp-predict = { git = "https://github.com/can1357/oh-my-pi.git", rev = "e5aad2d8d30f89590a32a4471abc35252e0aaada" }
+serde_json = "1"
+tempfile = "3"

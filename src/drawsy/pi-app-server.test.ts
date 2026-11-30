@@ -548,3 +548,39 @@ test("OMP extension leaves Drawsy MCP host tools to the RPC server", async () =>
     await rm(root, { recursive: true, force: true });
   }
 });
+
+for (const scenario of [
+  { name: "missing default model", engine: "omp", stderr: "No default model selected. Use /login.\nprivate credential data", code: 1, expected: /OMP has no default model available/ },
+  { name: "unterminated diagnostic", engine: "omp", stderr: "No default model selected.", code: 1, expected: /OMP has no default model available/ },
+  { name: "unrelated crash", engine: "omp", stderr: "private credential data", code: 1, expected: /OMP exited before the session closed \(1\)/ },
+  { name: "zero exit code", engine: "omp", stderr: "", code: 0, expected: /OMP exited before the session closed \(0\)/ },
+  { name: "Pi failure", engine: "pi", stderr: "No default model selected.", code: 1, expected: /Pi exited before the session closed \(1\)/ },
+  { name: "failure after handshake", engine: "omp", stderr: "No default model selected.", code: 1, ready: true, expected: /OMP exited before the session closed \(1\)/ }
+] as const) {
+  test(`RPC exit reports ${scenario.name} without exposing stderr`, async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "drawsy-rpc-exit-"));
+    const scriptPath = path.join(root, "exit.mjs");
+    const ready = "ready" in scenario && scenario.ready;
+    await writeFile(scriptPath, `
+      ${ready ? 'process.stdout.write(JSON.stringify({ type: "ready" }) + "\\n");' : ""}
+      process.stderr.write(${JSON.stringify(scenario.stderr)}, () => process.exit(${scenario.code}));
+    `);
+    let resolveExit!: (error: Error) => void;
+    const exited = new Promise<Error>((resolve) => { resolveExit = resolve; });
+    const rpc = new PiRpcProcess(scenario.engine, () => undefined, () => undefined,
+      resolveExit, () => false, () => undefined);
+    const readyResult = rpc.ready.catch((error: Error) => error);
+    const protocolResult = rpc.protocolReady.catch((error: Error) => error);
+    try {
+      rpc.start(process.execPath, [scriptPath], { cwd: root, env: process.env, detached: false });
+      const error = await exited;
+      assert.match(error.message, scenario.expected);
+      assert.ok(!error.message.includes("private credential data"));
+      assert.equal(await readyResult, error);
+      assert.equal(await protocolResult, ready ? undefined : error);
+    } finally {
+      await rpc.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+}
