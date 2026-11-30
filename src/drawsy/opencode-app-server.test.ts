@@ -469,6 +469,7 @@ test("OpenCode exposes the complete bundled Drawsy skill set", async () => {
   const names = skills.map((skill) => skill.name);
 
   assert.ok(names.includes("drawsy-teaching-diagrams"));
+  assert.ok(names.includes("drawsy-beautify-diagrams"));
   assert.ok(names.includes("drawsy-fast-diagrams"));
   assert.ok(names.includes("drawsy-browser-use"));
 });
@@ -945,4 +946,32 @@ test("OpenCode v1 task tool part updates map native terminal states", () => {
       }
     ]
   );
+});
+
+
+test("OpenCode restores chronological history using creation times, not API or message ID order", async () => {
+  const entries = [
+    { info: { id: "msg_a", role: "assistant", time: { created: 200 } }, parts: [{ type: "text", text: "First reply" }] },
+    { info: { id: "msg_z", role: "user", time: { created: 100 } }, parts: [{ type: "text", text: "First question" }] },
+    { info: { id: "msg_b", role: "assistant", time: { created: 400 } }, parts: [{ type: "text", text: "Second reply" }] },
+    { info: { id: "msg_y", role: "user", time: { created: 300 } }, parts: [{ type: "text", text: "Second question" }] }
+  ];
+  const server = Object.assign(Object.create(OpenCodeAppServer.prototype), {
+    openCodeSessionId: "session", request: async () => ({ data: entries })
+  });
+  assert.deepEqual((await server.getConversationMessages()).map((item: { text: string }) => item.text),
+    ["First question", "First reply", "Second question", "Second reply"]);
+});
+
+test("OpenCode restores V2 creation times and preserves legacy order when timestamps are absent", async () => {
+  let entries = [
+    { id: "reply", type: "assistant", createdAt: "2026-11-22T10:00:01Z", text: "Reply" },
+    { id: "prompt", type: "user", createdAt: "2026-11-22T10:00:00Z", text: "Prompt" }
+  ];
+  const server = Object.assign(Object.create(OpenCodeAppServer.prototype), {
+    openCodeSessionId: "session", request: async () => entries
+  });
+  assert.deepEqual((await server.getConversationMessages()).map((item: { id: string }) => item.id), ["prompt", "reply"]);
+  entries = entries.map(({ createdAt, ...entry }) => ({ ...entry, createdAt: "" }));
+  assert.deepEqual((await server.getConversationMessages()).map((item: { id: string }) => item.id), ["reply", "prompt"]);
 });

@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { extractUserPrompt } from "./conversation-history.js";
 import {
-  getDeveloperInstructions, loadBundledFastDiagramSkill, loadBundledSkill, loadBundledSkills
+  autoLoadedBundledSkills, getDeveloperInstructions, loadBundledFastDiagramSkill, loadBundledSkillPrompt, loadBundledSkills
 } from "./codex-app-server.js";
 import { drawsyMcpProcess, resolveDrawsyMcpEntry } from "./mcp-launcher.js";
 import { isRecord } from "./protocol.js";
@@ -266,8 +266,12 @@ export class AcpAppServer {
     try {
       if (tags.plugins.length) throw new Error("ACP agents load plugins from their native settings.");
       if (contexts.length && !this.imageSupport) throw new Error("This ACP harness does not accept image context.");
-      const skills = await Promise.all(tags.skills.map(async (skill) =>
-        (await loadBundledSkill(skill.name)) ?? await readFile(skill.path, "utf8")
+      const turnSkills = [
+        ...tags.skills,
+        ...(await autoLoadedBundledSkills(this.session.surfaceKind, generationMode, tags.skills))
+      ];
+      const skills = await Promise.all(turnSkills.map(async (skill) =>
+        (await loadBundledSkillPrompt(skill)) ?? await readFile(skill.path, "utf8")
       ));
       const nativeDraw = drawMode && generationMode !== "fast";
       const instructions = [

@@ -21,6 +21,7 @@ try {
   });
   await cp(path.join(root, "skills"), path.join(stage, "skills"), { recursive: true });
   await cp(path.join(root, "LICENSE"), path.join(stage, "LICENSE"));
+  await cp(path.join(root, "THIRD_PARTY_NOTICES.md"), path.join(stage, "THIRD_PARTY_NOTICES.md"));
   await cp(path.join(root, "docs", "cli-install.md"), path.join(stage, "README.md"));
 
   const manifest = {
@@ -46,7 +47,7 @@ try {
       "drawsy-companion": "dist/drawsy/cli.js",
       "drawsy-ai-mcp": "dist/drawsy/mcp.js"
     },
-    files: ["dist/drawsy", "skills", "LICENSE", "README.md"],
+    files: ["dist/drawsy", "skills", "LICENSE", "README.md", "THIRD_PARTY_NOTICES.md"],
     dependencies: sourcePackage.dependencies
   };
   await writeFile(path.join(stage, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);

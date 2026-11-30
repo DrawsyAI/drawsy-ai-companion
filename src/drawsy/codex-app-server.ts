@@ -788,6 +788,7 @@ ${generationMode === "fast" ? FAST_MODE_INSTRUCTION : drawMode ? NATIVE_CANVAS_C
   }`;
 
 const BUNDLED_SKILL_NAMES = new Set([
+  "drawsy-beautify-diagrams",
   "drawsy-browser-use",
   "drawsy-teaching-diagrams",
   "drawsy-fast-diagrams",
@@ -798,6 +799,72 @@ const DRAW_MODE_BUNDLED_SKILL_NAMES = new Set([
 ]);
 const FAST_MODE_BUNDLED_SKILL_NAMES = new Set(["drawsy-fast-diagrams"]);
 const NATIVE_CHROME_BUNDLED_SKILL_NAMES = new Set(["drawsy-browser-use"]);
+// Bundled skills every engine adds to canvas and presentation turns outside
+// Fast Mode, unless the user already selected them. Fast Mode keeps its
+// single-render contract; the user can still select these skills there.
+const AUTO_LOADED_BUNDLED_SKILL_NAMES = new Set(["drawsy-beautify-diagrams"]);
+
+// The prompt text of a bundled Drawsy skill, for every engine. Engines do not
+// discover the bundled folder themselves, so a skill sent by name or path is
+// lost; the text is sent instead. Inlined text has no file location, so name
+// the folder its relative links (for example references/) resolve from.
+// Returns null for any skill outside the bundled folder.
+export const loadBundledSkillPrompt = async (
+  skill: AgentPromptTag
+): Promise<string | null> => {
+  const skillDirectory = path.join(bundledSkillRoot, skill.name);
+  if (
+    !BUNDLED_SKILL_NAMES.has(skill.name) ||
+    path.resolve(skill.path) !== path.join(skillDirectory, "SKILL.md")
+  ) {
+    return null;
+  }
+  const body = (await readFile(skill.path, "utf8"))
+    .replace(/^---\r?\n[\s\S]*?\r?\n---\s*/, "")
+    .trim();
+  const folderNote = /\]\((?!https?:\/\/)[^)]+\)/.test(body)
+    ? `\n\nRelative paths in this skill resolve from ${skillDirectory}.`
+    : "";
+  return `${body}${folderNote}`;
+};
+
+// Codex expands a `skill` input only for skills it discovered itself, so a
+// bundled Drawsy skill sent by path is dropped. Send its body as text instead,
+// as the other engines do; other skills stay native `skill` inputs.
+export const codexSkillInputs = (skills: readonly AgentPromptTag[]) =>
+  Promise.all(
+    skills.map(async (skill) => {
+      const text = await loadBundledSkillPrompt(skill);
+      if (text === null) {
+        return { type: "skill", ...skill };
+      }
+      return {
+        type: "text",
+        text: `Selected Drawsy skill "${skill.name}":\n${text}`,
+        text_elements: []
+      };
+    })
+  );
+
+export const autoLoadedBundledSkills = async (
+  surfaceKind: DrawsySurfaceKind,
+  generationMode: "fast" | "draw",
+  selected: readonly AgentPromptTag[]
+): Promise<AgentPromptTag[]> => {
+  if (
+    (surfaceKind !== "canvas" && surfaceKind !== "presentation") ||
+    generationMode === "fast"
+  ) {
+    return [];
+  }
+  return (await loadBundledSkills())
+    .filter(
+      (skill) =>
+        AUTO_LOADED_BUNDLED_SKILL_NAMES.has(skill.name) &&
+        !selected.some((tag) => tag.name === skill.name)
+    )
+    .map(({ name, path: skillPath }) => ({ name, path: skillPath }));
+};
 const NATIVE_CHROME_INTENT =
   /\b(current\s+tab|this\s+tab|current\s+page|this\s+page|chrome|browser)\b/i;
 
@@ -1643,6 +1710,11 @@ export class CodexAppServer {
             )
         )
       : [];
+    const autoSkills = await autoLoadedBundledSkills(
+      this.session.surfaceKind,
+      generationMode,
+      [...turnSkills, ...nativeChromeSkills, ...bundledDrawSkills]
+    );
     this.turnActive = true;
     this.activeTurnId = null;
     this.turnUsageModel = undefined;
@@ -1658,14 +1730,15 @@ export class CodexAppServer {
         sandboxPolicy: { type: "dangerFullAccess" },
         approvalPolicy: "never",
         input: [
-          ...turnSkills.map((skill) => ({ type: "skill", ...skill })),
+          ...(await codexSkillInputs(turnSkills)),
           ...turnPlugins.map((plugin) => ({ type: "mention", ...plugin })),
           ...nativeDrawPlugins.map((plugin) => ({
             type: "mention",
             ...plugin,
           })),
-          ...nativeChromeSkills.map((skill) => ({ type: "skill", ...skill })),
-          ...bundledDrawSkills.map((skill) => ({ type: "skill", ...skill })),
+          ...(await codexSkillInputs(nativeChromeSkills)),
+          ...(await codexSkillInputs(bundledDrawSkills)),
+          ...(await codexSkillInputs(autoSkills)),
           ...contexts.flatMap((context, index) => [
             {
               type: "text",

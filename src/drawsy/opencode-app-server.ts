@@ -9,7 +9,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   getDeveloperInstructions,
   loadBundledFastDiagramSkill,
-  loadBundledSkill,
+  loadBundledSkillPrompt,
+  autoLoadedBundledSkills,
   loadBundledSkills,
   NATIVE_CANVAS_CONTROL_INSTRUCTION
 } from "./codex-app-server.js";
@@ -822,7 +823,19 @@ export class OpenCodeAppServer {
       : Array.isArray(toRecord(response).data)
       ? toRecord(response).data as unknown[]
       : [];
-    return entries.flatMap((entry) => {
+    // Native APIs can list messages in storage/ID order. Preserve actual
+    // creation order before discarding the runtime-specific message metadata.
+    const dated = entries.map((entry) => {
+      const message = toRecord(entry);
+      const info = toRecord(message.info);
+      const created = toRecord(info.time).created ?? toRecord(message.time).created ?? message.createdAt;
+      const time = typeof created === "number" ? created : typeof created === "string" ? Date.parse(created) : NaN;
+      return { entry, time };
+    });
+    const ordered = dated.every(({ time }) => Number.isFinite(time))
+      ? dated.sort((left, right) => left.time - right.time)
+      : dated;
+    return ordered.flatMap(({ entry }) => {
       const message = toRecord(entry);
       const info = toRecord(message.info);
       const role =
@@ -1318,15 +1331,23 @@ export class OpenCodeAppServer {
     }
     const fastMode = generationMode === "fast";
     const pointerDrawMode = drawMode && !fastMode;
-    const turnSkills = fastMode
+    const selectedTurnSkills = fastMode
       ? tags.skills.filter(
           (skill) =>
             skill.name !== "drawsy-teaching-diagrams" &&
             skill.name !== "drawsy-fast-diagrams"
         )
       : tags.skills;
+    const turnSkills = [
+      ...selectedTurnSkills,
+      ...(await autoLoadedBundledSkills(
+        this.session.surfaceKind,
+        generationMode,
+        selectedTurnSkills
+      ))
+    ];
     const selectedSkillBodies = await Promise.all(
-      turnSkills.map((skill) => loadBundledSkill(skill.name, skill.path))
+      turnSkills.map((skill) => loadBundledSkillPrompt(skill))
     );
     const nativeTurnSkills = turnSkills.filter(
       (_, index) => selectedSkillBodies[index] === null

@@ -404,6 +404,17 @@ test("stdio MCP exposes only current-canvas tools and authenticates to loopback"
     });
 
     appliedBody = "";
+    const placed = await client.callTool({
+      name: "apply_canvas_changes",
+      arguments: {
+        upsertElements: [{ id: "shadow", type: "rectangle" }],
+        placeBelow: { shadow: "r1" }
+      }
+    });
+    assert.equal(placed.isError, undefined);
+    assert.deepEqual(JSON.parse(appliedBody).placeBelow, { shadow: "r1" });
+
+    appliedBody = "";
     const preview = await client.callTool({
       name: "attach_live_preview",
       arguments: {

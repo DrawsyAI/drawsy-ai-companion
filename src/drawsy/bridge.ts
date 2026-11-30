@@ -36,6 +36,7 @@ import {
 } from "./codex-app-server.js";
 import { OpenCodeAppServer } from "./opencode-app-server.js";
 import { PiAppServer } from "./pi-app-server.js";
+import { createWordPredictor } from "./word-predictor.js";
 import { DeepSeekAppServer } from "./deepseek-app-server.js";
 import { resolvePiBinary } from "./pi-binary.js";
 import { resolveOmpBinary } from "./omp-binary.js";
@@ -495,6 +496,7 @@ export const createDrawsyBridge = (
     version?: string;
   } = {}
 ) => {
+  const wordPredictor = createWordPredictor();
   const port = options.port ?? Number(process.env.PORT || 3031);
   const host = options.host ?? "127.0.0.1";
   const allowedOrigins = new Set(
@@ -1791,6 +1793,16 @@ export const createDrawsyBridge = (
 
       if (!requirePublicOrigin(request, response)) return;
 
+      if (request.method === "POST" && url.pathname === "/v1/word-prediction") {
+        const { text } = await readJson(request);
+        if (typeof text !== "string" || !text || text.length > 4096) {
+          throw new BridgeRequestError(400, "invalid_prediction_text", "Invalid prediction text.");
+        }
+        response.setHeader("cache-control", "no-store");
+        json(response, 200, { suffix: await wordPredictor.predict(text) });
+        return;
+      }
+
       if (request.method === "GET" && url.pathname === "/v1/provider-limits") {
         const engine = url.searchParams.get("engine");
         if (!isAgentEngine(engine)) {
@@ -2255,6 +2267,7 @@ export const createDrawsyBridge = (
                   folderName: folderNameForClient(existingConversationSession.folder),
                   folder: folderForClient(existingConversationSession.folder),
                   resumed: true,
+                  wordPrediction: engine === "omp" || wordPredictor.available(),
                   conversation: localConversation,
                   messages
                 });
@@ -2471,6 +2484,7 @@ export const createDrawsyBridge = (
             folderName: folderNameForClient(folder),
             folder: folderForClient(folder),
             resumed: hadNativeSession,
+            wordPrediction: engine === "omp" || wordPredictor.available(),
             conversation: localConversation,
             messages
           });
@@ -2696,6 +2710,23 @@ export const createDrawsyBridge = (
         } finally {
           session.turnStartPending = false;
         }
+        return;
+      }
+
+      const wordPredictionMatch = url.pathname.match(
+        /^\/v1\/sessions\/([^/]+)\/word-prediction$/
+      );
+      if (request.method === "POST" && wordPredictionMatch) {
+        const session = publicSession(request, response, decodeURIComponent(wordPredictionMatch[1]!));
+        if (!session) return;
+        const { text } = await readJson(request);
+        if (typeof text !== "string" || !text || text.length > 4096) {
+          throw new BridgeRequestError(400, "invalid_prediction_text", "Invalid prediction text.");
+        }
+        const suffix = session.engine === "omp" && session.agent instanceof PiAppServer && !text.endsWith(" ")
+          ? await session.agent.predictWord(text)
+          : await wordPredictor.predict(text);
+        json(response, 200, { suffix });
         return;
       }
 
@@ -2984,6 +3015,7 @@ export const createDrawsyBridge = (
     close: () =>
       new Promise<void>((resolve, reject) => {
         browserTabs.close();
+        wordPredictor.close();
         clearInterval(cleanup);
         for (const session of [...sessions.values()]) closeSession(session);
         server.close((error) => (error ? reject(error) : resolve()));

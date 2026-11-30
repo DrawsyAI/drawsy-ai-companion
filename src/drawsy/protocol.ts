@@ -49,6 +49,7 @@ export type CanvasOperations = {
   upsertElements: unknown[];
   deleteElementIds: string[];
   files: CanvasFile[];
+  placeBelow?: Record<string, string>;
   existingElementsOnly?: true;
 };
 
@@ -69,7 +70,7 @@ export type CanvasLayoutIssue = {
 export type CanvasControlTool =
   | "selection" | "lasso" | "rectangle" | "ellipse" | "diamond" | "line" | "arrow"
   | "freedraw" | "text" | "eraser" | "hand" | "frame" | "magicframe" | "embeddable"
-  | "laser" | "bucketfill";
+  | "laser" | "bucketfill" | "table";
 export type CanvasControlRequest =
   | { action: "set_viewport"; zoom: number; center?: [number, number] }
   | { action: "set_arrowhead"; end: "start" | "end"; arrowhead: string | null }
@@ -1232,7 +1233,40 @@ export const parseCanvasOperations = (value: unknown): CanvasOperations => {
   if (new Set(parsedFiles.map((file) => file.id)).size !== parsedFiles.length) {
     throw new Error("files must contain unique ids.");
   }
-  return { upsertElements, deleteElementIds, files: parsedFiles };
+  let placeBelow: Record<string, string> | undefined;
+  if (value.placeBelow !== undefined) {
+    if (!isRecord(value.placeBelow)) {
+      throw new Error("placeBelow must be an object.");
+    }
+    const entries = Object.entries(value.placeBelow);
+    if (entries.length > 64) {
+      throw new Error("placeBelow must contain at most 64 entries.");
+    }
+    const upsertIds = new Set(
+      upsertElements.flatMap((element) =>
+        isRecord(element) && typeof element.id === "string" ? [element.id] : []
+      )
+    );
+    for (const [newId, targetId] of entries) {
+      if (
+        !canvasElementId(newId) ||
+        !canvasElementId(targetId) ||
+        !upsertIds.has(newId) ||
+        newId === targetId
+      ) {
+        throw new Error(
+          "placeBelow must map new upsertElements ids to different existing element ids."
+        );
+      }
+    }
+    placeBelow = value.placeBelow as Record<string, string>;
+  }
+  return {
+    upsertElements,
+    deleteElementIds,
+    files: parsedFiles,
+    ...(placeBelow ? { placeBelow } : {})
+  };
 };
 
 export const parseCanvasControlRequest = (
@@ -1286,7 +1320,8 @@ export const parseCanvasControlRequest = (
       "magicframe",
       "embeddable",
       "laser",
-      "bucketfill"
+      "bucketfill",
+      "table"
     ].includes(tool);
   const isElementIdList = (ids: unknown): ids is string[] =>
     Array.isArray(ids) &&

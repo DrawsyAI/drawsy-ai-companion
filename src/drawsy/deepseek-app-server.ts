@@ -11,7 +11,7 @@ import type {
 import { isRecord } from "./protocol.js";
 import { inclusiveTokenCount, usageEvent } from "./agent-usage.js";
 import { StdioJsonRpc } from "./stdio-json-rpc.js";
-import { FAST_MODE_INSTRUCTION, getDeveloperInstructions, loadBundledFastDiagramSkill, loadBundledSkill, loadBundledSkills } from "./codex-app-server.js";
+import { autoLoadedBundledSkills, FAST_MODE_INSTRUCTION, getDeveloperInstructions, loadBundledFastDiagramSkill, loadBundledSkillPrompt, loadBundledSkills } from "./codex-app-server.js";
 import { drawsyMcpProcess, resolveDrawsyMcpEntry } from "./mcp-launcher.js";
 import { executableEnvironment } from "./executable-resolver.js";
 import { getDeepSeekModelCatalog } from "./deepseek-model-catalog.js";
@@ -344,14 +344,18 @@ export class DeepSeekAppServer {
     if (!rpc || this.closed) throw new Error("DeepSeek Harness is not ready.");
     if (this.turnActive) throw new Error("A DeepSeek Harness turn is already running.");
     if (tags.plugins.length) throw new Error("DeepSeek Harness loads plugins from its native profile; per-turn plugin selection is unavailable.");
-    const skillBodies = await Promise.all(tags.skills.map(async (skill) => {
-      const bundled = await loadBundledSkill(skill.name);
+    const turnSkills = [
+      ...tags.skills,
+      ...(await autoLoadedBundledSkills(this.session.surfaceKind, generationMode, tags.skills))
+    ];
+    const skillBodies = await Promise.all(turnSkills.map(async (skill) => {
+      const bundled = await loadBundledSkillPrompt(skill);
       if (bundled !== null) return bundled;
       return (await readFile(skill.path, "utf8")).replace(/^---\r?\n[\s\S]*?\r?\n---\s*/, "").trim();
     }));
     const instructions = [
       getDeveloperInstructions(this.session.surfaceKind, this.session.previewPort, this.session.workspaceMode, generationMode, drawMode && generationMode !== "fast"),
-      ...tags.skills.map((skill, index) => `Selected Drawsy skill "${skill.name}":\n${skillBodies[index] || ""}`),
+      ...turnSkills.map((skill, index) => `Selected Drawsy skill "${skill.name}":\n${skillBodies[index] || ""}`),
       ...(generationMode === "fast" ? [FAST_MODE_INSTRUCTION, `Bundled Drawsy Fast diagrams skill:\n${await loadBundledFastDiagramSkill()}`] : []),
     ];
     const extras: Array<{ type: "text" | "image"; text?: string; data?: string; mimeType?: string }> = [{ type: "text", text: instructions.join("\n\n") }];
