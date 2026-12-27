@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
+import { pathEntries } from "./executable-resolver.js";
 import { homedir } from "node:os";
 import { spawnNativeCliSync } from "./native-cli.js";
 
@@ -17,7 +18,7 @@ const candidates = (engine: AcpEngine) => {
   const configured = process.env[override]?.trim();
   if (configured) return [configured];
   const directories = [
-    ...(process.env.PATH ?? "").split(delimiter).filter(Boolean),
+    ...pathEntries(process.env.PATH),
     join(homedir(), ".local", "bin"),
     ...(process.platform === "win32" && process.env.APPDATA ? [join(process.env.APPDATA, "npm")] : [])
   ];

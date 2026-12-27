@@ -1,5 +1,9 @@
 # Third-party notices
 
+## Desktop status window
+
+The bundled Assistant and Virgil fonts are distributed under the SIL Open Font License 1.1. Copyright notices and the license text are in [build/status/FONT-LICENSE.txt](build/status/FONT-LICENSE.txt). Agent icons identify their respective products.
+
 ## Oh My Pi word predictor
 
 Drawsy Companion integrates the open-source Oh My Pi Rust word predictor for optional local autocomplete in non-OMP harness sessions. The predictor is built from the [upstream crate at `e5aad2d`](https://github.com/can1357/oh-my-pi/tree/e5aad2d8d30f89590a32a4471abc35252e0aaada/crates/predict). Oh My Pi sessions use their installed harness's predictor for words already being typed. Drawsy's staged helper applies a patch that lets the upstream ranker also suggest a whole word after a space.

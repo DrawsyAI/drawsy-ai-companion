@@ -3,6 +3,6 @@
   "compilerOptions": {
     "outDir": "dist-test"
   },
-  "include": ["src/drawsy/**/*.ts"],
+  "include": ["src/drawsy/**/*.ts", "src/app/engine-worker.ts"],
   "exclude": []
 }

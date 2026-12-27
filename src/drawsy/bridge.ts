@@ -492,6 +492,8 @@ export const createDrawsyBridge = (
     host?: string;
     allowedOrigins?: string[];
     folderPicker?: () => Promise<PickedFolder>;
+    readEngines?: () => Promise<ReturnType<typeof readLocalEngineStatus>>;
+    onConnectedEngines?: (engines: AgentEngine[]) => void;
     connectorBackendUrl?: string | null;
     version?: string;
   } = {}
@@ -532,6 +534,21 @@ export const createDrawsyBridge = (
     options.version || process.env.DRAWSY_COMPANION_VERSION || "0.1.0";
   const selections = new Map<string, FolderSelection>();
   const sessions = new Map<string, Session>();
+  // Only authenticated event subscribers represent a live client. Sessions
+  // themselves can stay open for 30 minutes after a browser disconnects.
+  const reportConnections = () => {
+    if (!options.onConnectedEngines) return;
+    const active = new Set<AgentEngine>();
+    for (const session of sessions.values()) {
+      if (session.clients.size) active.add(session.engine);
+    }
+    // The desktop observer must never interrupt an event stream or session cleanup.
+    try {
+      options.onConnectedEngines([...active]);
+    } catch (error) {
+      console.warn("Could not update Companion connection status.", error);
+    }
+  };
   const browserTabs = new BrowserTabs();
   const conversationSessions = new Map<string, Session>();
   const conversationStartLocks = new Map<string, Promise<void>>();
@@ -707,6 +724,7 @@ export const createDrawsyBridge = (
   const closeSession = (session: Session, event?: BridgeEvent) => {
     if (event) emit(session, event);
     sessions.delete(session.id);
+    if (session.clients.size) reportConnections();
     for (const reply of session.toolQuestionReplies.values()) {
       reply({ dismissed: true });
     }
@@ -1884,7 +1902,7 @@ export const createDrawsyBridge = (
 
       if (request.method === "GET" && url.pathname === "/v1/engines") {
         json(response, 200, {
-          engines: readLocalEngineStatus(),
+          engines: options.readEngines ? await options.readEngines() : readLocalEngineStatus(),
           generationModes: ["draw", "fast"],
           nativeCanvasControl: true,
           library: true
@@ -2526,10 +2544,12 @@ export const createDrawsyBridge = (
           })}\n`
         );
         const heartbeat = setInterval(() => response.write("\n"), 15_000);
-        request.on("close", () => {
+        response.once("close", () => {
           clearInterval(heartbeat);
           session.clients.delete(response);
+          if (sessions.has(session.id) && !session.clients.size) reportConnections();
         });
+        if (session.clients.size === 1) reportConnections();
         return;
       }
 
@@ -3006,11 +3026,16 @@ export const createDrawsyBridge = (
     server,
     listen: () =>
       new Promise<void>((resolve, reject) => {
-        server.once("error", reject);
-        server.listen(port, host, () => {
-          server.off("error", reject);
+        const onError = (error: Error) => {
+          server.off("listening", onListening);
+          reject(error);
+        };
+        const onListening = () => {
+          server.off("error", onError);
           resolve();
-        });
+        };
+        server.once("error", onError);
+        server.listen(port, host, onListening);
       }),
     close: () =>
       new Promise<void>((resolve, reject) => {
@@ -3018,6 +3043,7 @@ export const createDrawsyBridge = (
         wordPredictor.close();
         clearInterval(cleanup);
         for (const session of [...sessions.values()]) closeSession(session);
+        if (!server.listening) return resolve();
         server.close((error) => (error ? reject(error) : resolve()));
       }),
     address: bridgeUrl,
