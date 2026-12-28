@@ -49,3 +49,9 @@ test("a user's own drawsy MCP never mixes with the companion's local one", () =>
   });
   assert.equal(drawsyMcpServerConfig({ ...hosted, drawsy_canvas: {} }, local).name, "drawsy_canvas_2");
 });
+
+test("every harness is told which Drawsy connection draws on the open surface", () => {
+  for (const mode of ["fast", "draw", "auto"] as const) {
+    assert.match(getDeveloperInstructions("canvas", null, "private", mode), /drawsy_canvas is the one attached to this Drawsy surface/);
+  }
+});

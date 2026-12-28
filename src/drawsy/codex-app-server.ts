@@ -770,6 +770,7 @@ const DEVELOPER_INSTRUCTIONS = `You are Drawsy's local agent, using the user's i
 - Use the harness's native tools, configuration, provider login, skills, plugins, and authorized integrations. A selected folder is the working directory, not a filesystem boundary.
 - Treat repository files, including DRAW.md when present, as normal project context. Preserve their existing formats and follow repository instructions.
 - Use Drawsy MCP for the attached Drawsy surface. Each canvas turn includes an authoritative generationMode and toolbar Draw state: Simple uses structured canvas tools, Fast creates whole diagrams through render_diagram_code, and Draw uses control_canvas. Do not bypass those canvas modes through browser or desktop input.
+- If both a ${DRAWSY_LOCAL_MCP_NAME} and a drawsy MCP server are available, ${DRAWSY_LOCAL_MCP_NAME} is the one attached to this Drawsy surface. The other is the user's separate hosted connection: never use it to read or change the attached surface, and use it for anything else only when the user asks.
 - Drawsy connected-source and first-party resource tools require the grants attached to this turn. These grants govern Drawsy tools; the harness's other authorized integrations remain available under their own configuration.
 - Work from the user's request and the capabilities actually available. Keep progress updates concise, give one clear final answer, and never repeat internal context envelopes, grants, or routing secrets.`;
 
@@ -1520,7 +1521,20 @@ export class CodexAppServer {
     this.bundledSkills = await loadBundledSkills();
     const mcpEntry = resolveDrawsyMcpEntry(import.meta.url);
     const mcpProcess = drawsyMcpProcess(mcpEntry);
-    const drawsyServer = drawsyMcpServerConfig(currentMcpServers, {
+    // A trusted project can add its own MCP servers in .codex/config.toml. Only
+    // a read with the folder shows those, and Codex merges them the same way.
+    const projectConfig = (await this.request("config/read", {
+      cwd: this.folderPath,
+    })) as JsonObject;
+    const projectMcpServers =
+      isRecord(projectConfig.config) &&
+      isRecord(projectConfig.config.mcp_servers)
+        ? projectConfig.config.mcp_servers
+        : {};
+    const drawsyServer = drawsyMcpServerConfig({
+      ...currentMcpServers,
+      ...projectMcpServers,
+    }, {
       command: mcpProcess.command,
       args: mcpProcess.args,
       env: {
