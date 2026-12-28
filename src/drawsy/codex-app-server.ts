@@ -29,7 +29,7 @@ import { isRecord } from "./protocol.js";
 import { usageEvent, usageNumber } from "./agent-usage.js";
 import { resolveCodexBinary } from "./codex-binary.js";
 import { extractUserPrompt } from "./conversation-history.js";
-import { drawsyMcpProcess, resolveDrawsyMcpEntry } from "./mcp-launcher.js";
+import { DRAWSY_LOCAL_MCP_NAME, drawsyMcpProcess, resolveDrawsyMcpEntry } from "./mcp-launcher.js";
 import { executableEnvironment } from "./executable-resolver.js";
 import { forceStopNativeCli } from "./native-cli.js";
 
@@ -148,9 +148,44 @@ export const codexSubagentUpdates = (item: JsonObject): DrawsySubagent[] => {
   });
 };
 
-const describeToolItem = (item: JsonObject): ActiveTool | null => {
+/**
+ * Codex merges a thread's MCP settings into the user's own by name. If the user
+ * already has a "drawsy" server (for example the hosted one, which has a url),
+ * reusing that name mixes both transports and Codex refuses to start. Pick a
+ * free name instead, and switch theirs off in Drawsy chats only, so the agent
+ * always works on the open canvas. The user's settings file is never changed.
+ */
+export const drawsyMcpServerConfig = (
+  userServers: JsonObject,
+  server: JsonObject
+): { name: string; config: JsonObject } => {
+  if (!Object.hasOwn(userServers, "drawsy")) {
+    return { name: "drawsy", config: { "mcp_servers.drawsy": server } };
+  }
+  let name = DRAWSY_LOCAL_MCP_NAME;
+  for (let index = 2; Object.hasOwn(userServers, name); index += 1) {
+    name = `${DRAWSY_LOCAL_MCP_NAME}_${index}`;
+  }
+  return {
+    name,
+    config: {
+      "mcp_servers.drawsy.enabled": false,
+      [`mcp_servers.${name}`]: server,
+    },
+  };
+};
+
+const describeToolItem = (
+  item: JsonObject,
+  drawsyServerName = "drawsy"
+): ActiveTool | null => {
   if (item.type === "mcpToolCall" && typeof item.tool === "string") {
-    const server = typeof item.server === "string" ? item.server : "MCP";
+    const server =
+      item.server === drawsyServerName
+        ? "drawsy"
+        : typeof item.server === "string"
+        ? item.server
+        : "MCP";
     const drawsyMessages =
       item.tool === "read_current_canvas"
         ? { started: "Reading current canvas", completed: "Canvas read" }
@@ -1089,6 +1124,7 @@ export class CodexAppServer {
   private agentMetadata: AgentMetadata | null = null;
   private lastControls: AgentControls | null = null;
   private threadBaseConfig: JsonObject | null = null;
+  private drawsyServerName = "drawsy";
   private nativeChromeAvailable = false;
   private nativeChromePluginId: string | null = null;
   private nativeChromeBrowserClientUrl: string | null = null;
@@ -1484,46 +1520,46 @@ export class CodexAppServer {
     this.bundledSkills = await loadBundledSkills();
     const mcpEntry = resolveDrawsyMcpEntry(import.meta.url);
     const mcpProcess = drawsyMcpProcess(mcpEntry);
-    this.threadBaseConfig = {
-      "mcp_servers.drawsy": {
-          command: mcpProcess.command,
-          args: mcpProcess.args,
-          env: {
-            ...mcpProcess.environment,
-            DRAWSY_BRIDGE_URL: this.session.bridgeUrl,
-            DRAWSY_SESSION_ID: this.session.id,
-            DRAWSY_SESSION_SECRET: this.session.secret,
-            DRAWSY_WORKSPACE_ROOT: this.folderPath,
-            DRAWSY_SURFACE_KIND: this.session.surfaceKind,
-            ...(this.session.previewPort
-              ? { DRAWSY_PREVIEW_PORT: String(this.session.previewPort) }
-              : {}),
-          },
-          enabled: true,
-          startup_timeout_sec: 15,
-          tool_timeout_sec: QUESTION_TOOL_TIMEOUT_MS / 1_000 + 15,
-          default_tools_approval_mode: "auto",
-          tools: {
-            control_canvas: { approval_mode: "approve" },
-            apply_canvas_changes: { approval_mode: "approve" },
-            search_library: { approval_mode: "approve" },
-            read_library_item: { approval_mode: "approve" },
-            insert_library_item: { approval_mode: "approve" },
-            render_diagram_code: { approval_mode: "approve" },
-            create_or_update_connector: { approval_mode: "approve" },
-            set_container_label: { approval_mode: "approve" },
-            add_image_from_file: { approval_mode: "approve" },
-            replace_canvas_image_from_file: { approval_mode: "approve" },
-            attach_live_preview: { approval_mode: "approve" },
-            create_kanban_card: { approval_mode: "approve" },
-            update_kanban_card: { approval_mode: "approve" },
-            move_kanban_card: { approval_mode: "approve" },
-            create_kanban_checklist_item: { approval_mode: "approve" },
-            update_kanban_checklist_item: { approval_mode: "approve" },
-            link_current_canvas_to_kanban_card: { approval_mode: "approve" },
-          },
+    const drawsyServer = drawsyMcpServerConfig(currentMcpServers, {
+      command: mcpProcess.command,
+      args: mcpProcess.args,
+      env: {
+        ...mcpProcess.environment,
+        DRAWSY_BRIDGE_URL: this.session.bridgeUrl,
+        DRAWSY_SESSION_ID: this.session.id,
+        DRAWSY_SESSION_SECRET: this.session.secret,
+        DRAWSY_WORKSPACE_ROOT: this.folderPath,
+        DRAWSY_SURFACE_KIND: this.session.surfaceKind,
+        ...(this.session.previewPort
+          ? { DRAWSY_PREVIEW_PORT: String(this.session.previewPort) }
+          : {}),
       },
-    };
+      enabled: true,
+      startup_timeout_sec: 15,
+      tool_timeout_sec: QUESTION_TOOL_TIMEOUT_MS / 1_000 + 15,
+      default_tools_approval_mode: "auto",
+      tools: {
+        control_canvas: { approval_mode: "approve" },
+        apply_canvas_changes: { approval_mode: "approve" },
+        search_library: { approval_mode: "approve" },
+        read_library_item: { approval_mode: "approve" },
+        insert_library_item: { approval_mode: "approve" },
+        render_diagram_code: { approval_mode: "approve" },
+        create_or_update_connector: { approval_mode: "approve" },
+        set_container_label: { approval_mode: "approve" },
+        add_image_from_file: { approval_mode: "approve" },
+        replace_canvas_image_from_file: { approval_mode: "approve" },
+        attach_live_preview: { approval_mode: "approve" },
+        create_kanban_card: { approval_mode: "approve" },
+        update_kanban_card: { approval_mode: "approve" },
+        move_kanban_card: { approval_mode: "approve" },
+        create_kanban_checklist_item: { approval_mode: "approve" },
+        update_kanban_checklist_item: { approval_mode: "approve" },
+        link_current_canvas_to_kanban_card: { approval_mode: "approve" },
+      },
+    });
+    this.drawsyServerName = drawsyServer.name;
+    this.threadBaseConfig = drawsyServer.config;
     await this.startAgentThread({
       waitForMcp: true,
       nativeThreadId: this.session.nativeThreadId,
@@ -2056,14 +2092,17 @@ export class CodexAppServer {
       ? mcpResult.data.flatMap((server) => {
           if (
             !isRecord(server) ||
-            typeof server.name !== "string"
+            typeof server.name !== "string" ||
+            // The user's own "drawsy" server is switched off in this chat.
+            (server.name === "drawsy" && this.drawsyServerName !== "drawsy")
           ) {
             return [];
           }
           const tools = isRecord(server.tools) ? Object.keys(server.tools) : [];
           return [
             {
-              name: server.name,
+              name:
+                server.name === this.drawsyServerName ? "drawsy" : server.name,
               toolCount: tools.length,
               authStatus:
                 typeof server.authStatus === "string"
@@ -2266,7 +2305,7 @@ export class CodexAppServer {
           this.subagentOutputs.set(childThreadId, output);
           this.emit({ type: "subagent.updated", data: { id: childThreadId, status: "running", output } });
         } else {
-          const tool = describeToolItem(item);
+          const tool = describeToolItem(item, this.drawsyServerName);
           if (tool) this.emit({ type: "subagent.updated", data: { id: childThreadId, status: "running", activity: (message.method === "item/started" ? tool.startedMessage : tool.completedMessage).slice(0, 500) } });
         }
       }
@@ -2294,10 +2333,10 @@ export class CodexAppServer {
     } else if (message.method === "mcpServer/startupStatus/updated") {
       const name = typeof params.name === "string" ? params.name : "";
       const status = typeof params.status === "string" ? params.status : "";
-      if (name === "drawsy" && status === "ready") {
+      if (name === this.drawsyServerName && status === "ready") {
         this.resolveDrawsyMcp();
       } else if (
-        name === "drawsy" &&
+        name === this.drawsyServerName &&
         (status === "failed" || status === "error")
       ) {
         this.rejectDrawsyMcp(new Error("Drawsy MCP failed to start."));
@@ -2312,7 +2351,7 @@ export class CodexAppServer {
       });
     } else if (message.method === "item/started" && isRecord(params.item)) {
       const item = params.item;
-      const activity = describeToolItem(item);
+      const activity = describeToolItem(item, this.drawsyServerName);
       if (activity && typeof item.id === "string") {
         this.activeTools.set(item.id, activity);
         this.emit({
@@ -2453,7 +2492,7 @@ export class CodexAppServer {
         });
       } else if (typeof item.id === "string") {
         const activity =
-          this.activeTools.get(item.id) || describeToolItem(item);
+          this.activeTools.get(item.id) || describeToolItem(item, this.drawsyServerName);
         if (!activity) {
           return;
         }

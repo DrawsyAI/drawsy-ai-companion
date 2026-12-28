@@ -12,7 +12,7 @@ import { isRecord } from "./protocol.js";
 import { inclusiveTokenCount, usageEvent } from "./agent-usage.js";
 import { StdioJsonRpc } from "./stdio-json-rpc.js";
 import { autoLoadedBundledSkills, FAST_MODE_INSTRUCTION, getDeveloperInstructions, loadBundledFastDiagramSkill, loadBundledSkillPrompt, loadBundledSkills } from "./codex-app-server.js";
-import { drawsyMcpProcess, resolveDrawsyMcpEntry } from "./mcp-launcher.js";
+import { DRAWSY_LOCAL_MCP_NAME, drawsyMcpProcess, resolveDrawsyMcpEntry } from "./mcp-launcher.js";
 import { executableEnvironment } from "./executable-resolver.js";
 import { getDeepSeekModelCatalog } from "./deepseek-model-catalog.js";
 
@@ -43,7 +43,7 @@ export const drawsyMcpOverlay = (input: { id: string; command: string; entry: st
   const env = Object.entries(input.env).map(([key, value]) => `          ${key}: ${yamlScalar(value)}`).join("\n");
   return [
     "- insert:", `    - id: ${input.id}`, "      name: '@deepseek-ai/dsh-mcp-client'", "      config:",
-    "        serverName: drawsy", "        transport: stdio", `        command: ${yamlScalar(input.command)}`,
+    `        serverName: ${DRAWSY_LOCAL_MCP_NAME}`, "        transport: stdio", `        command: ${yamlScalar(input.command)}`,
     `        args: [${yamlScalar(input.entry)}]`, `        cwd: ${yamlScalar(input.cwd)}`,
     "        env:", env, "        startupTimeoutMs: 30000", "        failOnStartupError: true"
   ].join("\n") + "\n";

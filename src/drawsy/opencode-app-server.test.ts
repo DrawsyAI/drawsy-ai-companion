@@ -477,7 +477,8 @@ test("OpenCode exposes the complete bundled Drawsy skill set", async () => {
 test("OpenCode MCP controls list the native profile's complete server set", () => {
   assert.deepEqual(
     openCodeMcpServerOptions({
-      drawsy: { status: "connected", tools: { read_current_canvas: {}, browser_control: {} } },
+      drawsy: { status: "needs_auth", tools: {} },
+      drawsy_canvas: { status: "connected", tools: { read_current_canvas: {}, browser_control: {} } },
       documents: {
         status: "connected",
         tools: { search: {}, read: {} }
@@ -489,6 +490,7 @@ test("OpenCode MCP controls list the native profile's complete server set", () =
       { name: "drawsy", toolCount: 2, authStatus: "connected" },
       { name: "browser", toolCount: 1, authStatus: "connected" },
       { name: "documents", toolCount: 2, authStatus: "connected" },
+      { name: "drawsy (hosted)", toolCount: 0, authStatus: "needs_auth" },
       { name: "other", toolCount: 1, authStatus: "connected" }
     ]
   );
