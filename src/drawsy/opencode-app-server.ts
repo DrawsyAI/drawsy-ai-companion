@@ -67,6 +67,17 @@ type AvailableModel = {
   isDefault: boolean;
 };
 
+const cleanOpenCodeModelLabel = (name: string) =>
+  name
+    .replace(/\(\s*free\s*\)/gi, "")
+    .replace(/\bfree\b/gi, "")
+    .replace(/\s+/g, " ")
+    .replace(/^[\s·:—–-]+|[\s·:—–-]+$/g, "")
+    .trim();
+
+const openCodeModelDisplayName = (name: string, modelId: string) =>
+  cleanOpenCodeModelLabel(name) || cleanOpenCodeModelLabel(modelId) || "Model";
+
 type SessionApiKey = {
   key: string;
   metadata: Record<string, string>;
@@ -1119,7 +1130,7 @@ export class OpenCodeAppServer {
         providerId: modelProviderId,
         providerName,
         modelId,
-        displayName: stringValue(model.name) || modelId,
+        displayName: openCodeModelDisplayName(stringValue(model.name), modelId),
         efforts,
         isFree,
         supportsImageInput: stringArray(capabilities.input).includes("image"),
@@ -1197,6 +1208,7 @@ export class OpenCodeAppServer {
   private metadataFromModel(model: AvailableModel): AgentMetadata {
     return {
       model: model.modelId,
+      modelDisplayName: openCodeModelDisplayName(model.displayName, model.modelId),
       modelProvider: model.providerId,
       reasoningEffort: model.efforts[0]?.id || null,
       serviceTier: model.isFree ? "free" : null
@@ -1540,7 +1552,7 @@ export class OpenCodeAppServer {
         model: model.modelId,
         providerId: model.providerId,
         displayName: model.displayName,
-        description: model.isFree ? `Free · ${model.providerName}` : model.providerName,
+        description: model.providerName,
         efforts: model.efforts,
         defaultEffort: model.efforts[0]?.id || "default",
         isDefault: model.isDefault

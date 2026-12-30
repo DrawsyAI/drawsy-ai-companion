@@ -302,6 +302,7 @@ export type LivePreviewRequest = {
 
 export type AgentMetadata = {
   model: string;
+  modelDisplayName?: string;
   modelProvider: string;
   reasoningEffort: string | null;
   serviceTier: string | null;

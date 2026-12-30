@@ -18,6 +18,62 @@ import {
   OpenCodeAppServer
 } from "./opencode-app-server.js";
 
+test("OpenCode controls and metadata use clean names while preserving native model routing", async () => {
+  const names = ["Kimi K2.5 (free)", "Free · Big Pickle", "MiniMax M2.5 Free", "Freeman", "Paid model", "", "(free)"];
+  const expectedNames = ["Kimi K2.5", "Big Pickle", "MiniMax M2.5", "Freeman", "Paid model", "model-5", "model-6"];
+  const modelRequests: unknown[] = [];
+  const server = Object.assign(Object.create(OpenCodeAppServer.prototype), {
+    openCodeSessionId: "local-session",
+    apiKeyProviderIds: new Set(),
+    apiKeyConnections: new Map(),
+    providerNames: new Map(),
+    request: async (requestPath: string, init: RequestInit = {}) => {
+      if (requestPath === "/api/model") {
+        return { data: names.map((name, index) => ({
+          id: `model-${index}-free`,
+          providerID: "opencode",
+          name,
+          status: "active",
+          enabled: true,
+          capabilities: { tools: true, input: [] },
+          cost: [0, 0],
+          variants: []
+        })) };
+      }
+      if (requestPath === "/api/provider") return { data: [{ id: "opencode", name: "OpenCode" }] };
+      if (requestPath === "/api/model/default") return { data: { id: "model-0-free", providerID: "opencode" } };
+      if (requestPath === "/api/session/local-session/model") {
+        modelRequests.push(JSON.parse(String(init.body)));
+      }
+      return { data: [] };
+    }
+  }) as OpenCodeAppServer;
+
+  const controls = await server.getControls();
+  for (const [index, displayName] of expectedNames.entries()) {
+    const modelId = `model-${index}-free`;
+    assert.deepEqual(controls.models.find((model) => model.model === modelId), {
+      id: `opencode:${modelId}`,
+      model: modelId,
+      providerId: "opencode",
+      displayName,
+      description: "OpenCode",
+      efforts: [],
+      defaultEffort: "default",
+      isDefault: index === 0
+    });
+    const settings = await server.updateSettings({ model: modelId, modelProvider: "opencode" });
+    assert.deepEqual(settings.agent, {
+      model: modelId,
+      modelDisplayName: displayName,
+      modelProvider: "opencode",
+      reasoningEffort: null,
+      serviceTier: "free"
+    });
+    assert.deepEqual(modelRequests[index], { model: { id: modelId, providerID: "opencode" } });
+  }
+});
+
 test("OpenCode keeps permission decisions with its native profile", () => {
   assert.deepEqual(createOpenCodePermissionRules("workspace"), [
     { action: "*", resource: "*", effect: "allow" }
