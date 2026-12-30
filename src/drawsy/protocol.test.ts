@@ -1662,6 +1662,7 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
     const cleanupResponse = await cleanupRequest;
     assert.equal(cleanupResponse.status, 200);
     const submitDiagram = async (diagramRequest: Record<string, unknown>) => {
+      let toolReturned = false;
       const requestPromise = fetch(
         `${bridge.address}/internal/sessions/${session.id}/canvas/diagram`,
         {
@@ -1670,8 +1671,11 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
           body: JSON.stringify(diagramRequest),
         }
       );
+      void requestPromise.then(() => { toolReturned = true; });
       const event = await nextCanvasRequest("diagram", requestPromise);
       assert.deepEqual(event.data.diagramRequest, diagramRequest);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(toolReturned, false, "diagram success must wait for browser placement acknowledgement");
       const result = {
         outputKind: "editable-vector",
         diagramType: "flowchart",
@@ -1796,6 +1800,9 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
       /A selected folder is the working directory, not a filesystem boundary/
     );
     assert.match(thread.params.developerInstructions, /DRAW\.md/);
+    assert.match(thread.params.developerInstructions, /When a turn enables Fast Mode, follow this workflow instead/);
+    assert.match(thread.params.developerInstructions, /final placement confirmation/);
+    assert.match(thread.params.developerInstructions, /following Simple\/Draw and visual-review guidance applies only when Fast Mode is off/);
     assert.match(
       thread.params.developerInstructions,
       /relationship-rich diagram/

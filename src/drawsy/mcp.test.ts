@@ -329,6 +329,12 @@ test("stdio MCP exposes only current-canvas tools and authenticates to loopback"
       ),
       false
     );
+    const renderDiagram = tools.tools.find((tool) => tool.name === "render_diagram_code");
+    assert.match(renderDiagram?.description || "", /waits for browser insertion/);
+    assert.match(renderDiagram?.description || "", /acknowledge it and stop without reading back, inspecting, capturing, reviewing or polishing/);
+    const layoutInspection = tools.tools.find((tool) => tool.name === "inspect_current_canvas_layout");
+    assert.match(layoutInspection?.description || "", /Do not call this to verify a new Fast Mode diagram/);
+    assert.match(layoutInspection?.description || "", /In other modes/);
     const genericSearch = tools.tools.find(
       (tool) => tool.name === "search_connected_source"
     );

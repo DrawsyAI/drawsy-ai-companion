@@ -679,11 +679,13 @@ const SIMPLE_GENERATION_INSTRUCTION = `Simple mode is ON for this turn. Fast Mod
 - Use the user's requested canvas operation and the existing visual language. Artist roughness (1) for shapes/arrows and Excalifont (fontFamily 5) for text are adaptable defaults, not requirements.
 - When the toolbar Draw mode is on, follow its direct-control instructions instead of using structured canvas writes.`;
 
-export const FAST_MODE_INSTRUCTION = `Fast Mode is ON for this turn. For a new diagram, understand the request, read the canvas and get_canvas_capabilities, submit one complete Mermaid source with render_diagram_code, then verify the result once.
+const FAST_MODE_WORKFLOW = `For a new diagram, understand the request, read the canvas and get_canvas_capabilities in parallel when possible, then submit one complete Mermaid source with render_diagram_code.
 - Choose the family and orientation from the user's intent and live diagramCode support. Preserve the user's facts and values. Let the converter find clear canvas space. Use presentationFrame when the work belongs on a slide.
-- Use the render result and one relevant check of the inserted diagram. Choose layout inspection or a targeted capture as appropriate. Finish when the diagram communicates the request clearly. Skip test renders, orientation comparisons, and repeated reviews of a readable result. The multi-pass guidance for other modes does not apply to new Fast diagrams.
-- Make one focused retry for an actionable conversion error or one focused replacement for a material rendered defect, then check the correction. Use a fresh operationId for changed source and replaceOperationId for a successful group you are correcting. Report any remaining material limitation.
+- The render tool waits for the browser to insert the diagram. A successful result with nonempty elementIds, positive elementCount and bounds is the final placement confirmation. Finish immediately with a brief acknowledgement. Do not call read_current_canvas, inspect_current_canvas_layout, review_canvas_design or capture_canvas_context after a successful render to verify or improve it. The renderer owns layout and visual quality; do not review, polish, compare orientations or replace a successful diagram.
+- Only retry when the tool reports an actionable conversion or insertion failure. Make one focused correction with a fresh operationId for changed source; reuse the operationId only for an unchanged retry. Report any remaining failure. Never retry a successful placement for cosmetic reasons.
 - Normal canvas management remains available for edits and cleanup of existing objects. Create new diagrams through the converter, without raw element construction or pointer gestures.`;
+
+export const FAST_MODE_INSTRUCTION = `Fast Mode is ON for this turn. ${FAST_MODE_WORKFLOW}`;
 
 const NATIVE_CHROME_TARGET_INSTRUCTION = (
   drawsyTabId: string,
@@ -755,6 +757,8 @@ export const getDeveloperInstructions = (
     surfaceKind === "canvas" || surfaceKind === "presentation"
       ? `
 - The Drawsy MCP is scoped to the single current ${surfaceKind}.
+- ${generationMode === "auto" ? `The active canvas mode is selected per turn. When a turn enables Fast Mode, follow this workflow instead of the Simple/Draw and visual-review guidance below: ${FAST_MODE_WORKFLOW}
+- The following Simple/Draw and visual-review guidance applies only when Fast Mode is off.` : "Follow the active generation mode below."}
 - Read it before changing it. The snapshot includes the active theme/preset, rendered colors, selection, and existing relationships. Use get_canvas_capabilities when choosing available elements, routes, or picker swatches, including on a blank canvas. Draw style from the user's purpose and the actual canvas; do not impose a fixed palette or layout recipe.
 ${generationMode === "fast" ? FAST_MODE_INSTRUCTION : drawMode ? NATIVE_CANVAS_CONTROL_INSTRUCTION : SIMPLE_GENERATION_INSTRUCTION}${generationMode !== "fast" ? `
 - Outside Fast Mode, after each visual pass, use inspect_current_canvas_layout. Treat its findings as rendered geometry evidence: repair relevant text, node-overlap, and connector-route issues in the next pass before continuing. It is advisory—retain a deliberate overlap only when the requested visual meaning requires it. Before declaring a visual result complete, inspect it once more. When an image-level check would clarify a finding, capture the relevant region and inspect that capture.
