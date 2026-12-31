@@ -346,6 +346,23 @@ export type AgentSkillOption = {
   brandColor?: string;
 };
 
+/** Something the harness itself offers under a name, such as its own skills and slash commands. It runs when a message starts with it. */
+export type AgentCommandOption = {
+  name: string;
+  description: string;
+  /** What the harness expects after the name, in its own words. */
+  hint?: string;
+};
+
+/** One of the harness's own session settings, such as its mode or agent. */
+export type AgentOption = {
+  id: string;
+  name: string;
+  description: string;
+  value: string;
+  choices: Array<{ value: string; name: string; description: string }>;
+};
+
 export type AgentPluginOption = {
   id: string;
   name: string;
@@ -375,6 +392,8 @@ export type AgentControls = {
   models: AgentModelOption[];
   skills: AgentSkillOption[];
   plugins: AgentPluginOption[];
+  commands?: AgentCommandOption[];
+  options?: AgentOption[];
   mcpServers: AgentMcpOption[];
   apiKeyProviders: AgentApiKeyProviderOption[];
 };
@@ -385,11 +404,21 @@ export type AgentSettingsPatch = {
   accessMode?: AgentAccessMode;
   internetEnabled?: boolean;
   modelProvider?: string;
+  option?: { id: string; value: string };
 };
 
 export type AgentPromptTag = {
   name: string;
   path: string;
+};
+
+export type AgentTurnTags = {
+  skills: AgentPromptTag[];
+  plugins: AgentPromptTag[];
+  /** Runs this command of the harness. The message then holds only what follows its name. */
+  command?: string;
+  /** Full paths of the files and folders the message names with @. */
+  files?: string[];
 };
 
 export type ConnectorCapability =

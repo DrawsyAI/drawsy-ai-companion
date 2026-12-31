@@ -74,7 +74,7 @@ test("OMP host tools receive unique, provider-safe names and retain MCP schemas"
   assert.ok(names.every((name) => name.length <= 64 && /^[A-Za-z0-9_-]+$/.test(name)));
   assert.equal(definitions[0]!.label, "Search");
   assert.deepEqual(definitions[0]!.parameters, { type: "object" });
-  assert.equal(definitions[2]!.name.startsWith("mcp__drawsy__find_item_"), true);
+  assert.equal(definitions[2]!.name.startsWith("drawsy__find_item_"), true);
 });
 
 test("OMP provider failures use the active OMP login in their message", () => {

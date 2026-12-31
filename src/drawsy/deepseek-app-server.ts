@@ -4,8 +4,8 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
-  AgentContextCapture, AgentControls, AgentMetadata, AgentPromptTag,
-  AgentSettingsPatch, BridgeEvent, DrawsySurfaceKind, JsonObject, AgentConnectorSource,
+  AgentContextCapture, AgentControls, AgentMetadata,
+  AgentSettingsPatch, AgentTurnTags, BridgeEvent, DrawsySurfaceKind, JsonObject, AgentConnectorSource,
   AiResourceId, DrawsyAgentQuestion, DrawsySubagent
 } from "./protocol.js";
 import { isRecord } from "./protocol.js";
@@ -329,7 +329,7 @@ export class DeepSeekAppServer {
 
   async getConversationMessages() { return [...this.history]; }
 
-  async startTurn(message: string, tags: { skills: AgentPromptTag[]; plugins: AgentPromptTag[] } = { skills: [], plugins: [] }, contexts: AgentContextCapture[] = [], connectors: AgentConnectorSource[] = [], resources: AiResourceId[] = [], drawMode = false, _tabId?: string | null, _tabUrl?: string | null, generationMode: "fast" | "draw" = "draw") {
+  async startTurn(message: string, tags: AgentTurnTags = { skills: [], plugins: [] }, contexts: AgentContextCapture[] = [], connectors: AgentConnectorSource[] = [], resources: AiResourceId[] = [], drawMode = false, _tabId?: string | null, _tabUrl?: string | null, generationMode: "fast" | "draw" = "draw") {
     if (this.startingTurn || this.turnActive || this.updatingSettings) throw new Error("A DeepSeek Harness turn or settings update is already running.");
     this.startingTurn = true;
     try {
@@ -339,7 +339,7 @@ export class DeepSeekAppServer {
     }
   }
 
-  private async prepareTurn(message: string, tags: { skills: AgentPromptTag[]; plugins: AgentPromptTag[] }, contexts: AgentContextCapture[], connectors: AgentConnectorSource[], resources: AiResourceId[], drawMode: boolean, generationMode: "fast" | "draw") {
+  private async prepareTurn(message: string, tags: AgentTurnTags, contexts: AgentContextCapture[], connectors: AgentConnectorSource[], resources: AiResourceId[], drawMode: boolean, generationMode: "fast" | "draw") {
     const rpc = this.rpc;
     if (!rpc || this.closed) throw new Error("DeepSeek Harness is not ready.");
     if (this.turnActive) throw new Error("A DeepSeek Harness turn is already running.");

@@ -22,17 +22,18 @@ import {
   autoLoadedBundledSkills,
   getDeveloperInstructions,
   loadBundledFastDiagramSkill,
-  loadBundledSkillPrompt
+  loadBundledSkillPrompt,
+  loadBundledSkills
 } from "./codex-app-server.js";
-import { availableOpenCodeSkills, discoverOpenCodeSkills } from "./opencode-app-server.js";
 import {
   isRecord,
   type AgentContextCapture,
   type AgentControls,
   type AgentMetadata,
   type AgentModelOption,
-  type AgentPromptTag,
+  type AgentCommandOption,
   type AgentSettingsPatch,
+  type AgentTurnTags,
   type AiResourceId,
   type BridgeEvent,
   type DrawsySubagent,
@@ -87,6 +88,8 @@ type PendingRequest = {
 
 const PI_READY_TIMEOUT_MS = 30_000;
 const RPC_TIMEOUT_MS = 30_000;
+const PI_COMPACT_TIMEOUT_MS = 5 * 60_000;
+const PI_COMPACT = { name: "compact", description: "Summarise the chat so far to free up space", hint: "what to keep" };
 const OMP_RPC_DEFAULT_FRAME_BYTES = 1_048_576;
 const OMP_RPC_DEFAULT_REASSEMBLED_BYTES = 64 * 1024 * 1024;
 const MAX_CONTEXT_IMAGE_BYTES = 12 * 1024 * 1024;
@@ -256,7 +259,7 @@ export const ompHostToolDefinitions = (tools: Array<{
 }>) => {
   const usedNames = new Set<string>();
   return tools.map((tool) => {
-    const fullName = `mcp__drawsy__${tool.name}`.replace(/[^A-Za-z0-9_-]/g, "_");
+    const fullName = `drawsy__${tool.name}`.replace(/[^A-Za-z0-9_-]/g, "_");
     const hash = createHash("sha256").update(tool.name).digest("hex").slice(0, 8);
     const baseName = fullName.length <= 64
       ? fullName
@@ -1021,7 +1024,7 @@ export class PiAppServer {
 
   async startTurn(
     message: string,
-    tags: { skills: AgentPromptTag[]; plugins: AgentPromptTag[] } = { skills: [], plugins: [] },
+    tags: AgentTurnTags = { skills: [], plugins: [] },
     contexts: AgentContextCapture[] = [],
     connectors: AgentConnectorSource[] = [],
     resources: AiResourceId[] = [],
@@ -1042,7 +1045,8 @@ export class PiAppServer {
       : tags.skills;
     const autoSkills = await autoLoadedBundledSkills(this.session.surfaceKind, generationMode, selectedSkills);
     const skills = [...selectedSkills, ...autoSkills];
-    const availableSkills = await this.availableSkills();
+    const availableSkills = await loadBundledSkills();
+    const nativeCommand = tags.command ? await this.nativeCommand(tags.command) : null;
     for (const selected of skills) {
       if (!availableSkills.some((option) => option.name === selected.name && option.path === selected.path)) {
         throw new Error(`Skill is not available: ${selected.name}`);
@@ -1096,9 +1100,16 @@ export class PiAppServer {
 
     this.turnActive = true;
     this.emit({ type: "turn.status", data: { status: "inProgress" } });
+    if (this.engine === "pi" && nativeCommand === PI_COMPACT.name) {
+      void rpc.request("compact", message ? { customInstructions: message } : {}, PI_COMPACT_TIMEOUT_MS).then(
+        () => this.finishCommand("completed"),
+        (error: Error) => this.finishCommand("failed", error.message)
+      );
+      return;
+    }
     try {
       const result = await rpc.request<{ disposition?: string; agentInvoked?: boolean } | undefined>("prompt", {
-        message,
+        message: nativeCommand ? `/${nativeCommand}${message ? ` ${message}` : ""}` : message,
         ...(images.length ? { images } : {})
       });
       if (result?.disposition === "handled" || (this.engine === "omp" && result?.agentInvoked === false)) {
@@ -1111,6 +1122,13 @@ export class PiAppServer {
       this.turnActive = false;
       throw error;
     }
+  }
+
+  private finishCommand(status: "completed" | "failed", error?: string) {
+    if (!this.turnActive) return;
+    this.turnActive = false;
+    this.activeAssistantMessageId = null;
+    this.emit({ type: "turn.status", data: { status, ...(error ? { error } : {}) } });
   }
 
   async interruptTurn() {
@@ -1145,34 +1163,34 @@ export class PiAppServer {
     await this.rpc.request("steer", { message });
   }
 
-  private async availableSkills() {
-    const profile = process.env.OMP_PROFILE || process.env.PI_PROFILE;
-    const configured = process.env.PI_CODING_AGENT_DIR;
-    const defaultRoot = this.engine === "omp"
-      ? path.join(homedir(), ".omp", "agent")
-      : path.join(homedir(), ".pi", "agent");
-    const agentRoot = this.engine === "omp" && profile
-      ? path.join(homedir(), ".omp", "profiles", profile, "agent")
-      : configured
-        ? path.resolve(configured.startsWith("~/")
-          ? path.join(homedir(), configured.slice(2)) : configured)
-        : defaultRoot;
-    const nativeSkills = await discoverOpenCodeSkills([
-      path.join(this.folderPath, this.engine === "omp" ? ".omp" : ".pi", "skills"),
-      path.join(agentRoot, "skills")
-    ]);
-    const common = await availableOpenCodeSkills(this.folderPath);
-    const commonNames = new Set(common.map((skill) => skill.name));
-    return [...common, ...nativeSkills.filter((skill) => !commonNames.has(skill.name))];
+  /** Pi and OMP list their own skills as "skill:name". Drawsy shows the plain name wherever nothing else has it. */
+  private async readCommands(): Promise<Array<AgentCommandOption & { native: string }>> {
+    const listed = await this.rpc!.request<{ commands?: unknown }>(this.engine === "omp" ? "get_available_commands" : "get_commands");
+    const commands = array(listed.commands).filter(isRecord).filter((command) => string(command.name));
+    const names = new Set(commands.map((command) => string(command.name)));
+    const readable = commands.map((command) => {
+      const native = string(command.name);
+      const short = native.replace(/^skill:/, "");
+      const hint = isRecord(command.input) ? string(command.input.hint) : "";
+      return { native, name: names.has(short) ? native : short, description: string(command.description), ...(hint ? { hint } : {}) };
+    });
+    return names.has(PI_COMPACT.name) ? readable : [...readable, { ...PI_COMPACT, native: PI_COMPACT.name }];
+  }
+
+  private async nativeCommand(name: string) {
+    const command = (await this.readCommands()).find((option) => option.name === name);
+    if (!command) throw new Error(`Command is not available: ${name}`);
+    return command.native;
   }
 
   async getControls(): Promise<AgentControls> {
     if (!this.rpc) throw new Error(`${this.label} is not ready.`);
-    const [available, state, levels, skills] = await Promise.all([
+    const [available, state, levels, skills, commands] = await Promise.all([
       this.rpc.request<{ models?: PiModel[] }>("get_available_models"),
       this.rpc.request<RpcRecord>("get_state"),
       this.rpc.request<{ levels?: string[] }>("get_available_thinking_levels"),
-      this.availableSkills()
+      loadBundledSkills(),
+      this.readCommands()
     ]);
     const current = isRecord(state.model) ? state.model as PiModel : this.currentModel;
     const currentLevels = array(levels.levels).filter((value): value is string => typeof value === "string");
@@ -1196,6 +1214,7 @@ export class PiAppServer {
       models,
       skills,
       plugins: [],
+      commands: commands.map(({ native: _native, ...command }) => command),
       mcpServers: [{ name: "drawsy", authStatus: this.mcpReady ? "connected" : "connecting" }],
       apiKeyProviders: []
     };
@@ -1386,6 +1405,11 @@ export class PiAppServer {
           ...(failed ? { error: `${this.label} tool failed.` } : {})
         }
       });
+      return;
+    }
+    if (type === "command_output" && this.engine === "omp" && this.turnActive) {
+      const text = string(event.text);
+      if (text) this.emit({ type: "assistant.final", data: { itemId: randomUUID(), text } });
       return;
     }
     if (type === "prompt_result" && this.engine === "omp" && this.turnActive) {

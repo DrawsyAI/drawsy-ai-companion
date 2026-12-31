@@ -29,9 +29,11 @@ import {
   type AgentControls,
   type AgentMetadata,
   type AgentModelOption,
-  type AgentPromptTag,
   type AgentSkillOption,
+  type AgentCommandOption,
+  type AgentOption,
   type AgentSettingsPatch,
+  type AgentTurnTags,
   type AiResourceId,
   type BridgeEvent,
   type DrawsySurfaceKind,
@@ -101,7 +103,10 @@ type OpenCodeQuestion = {
   questions: Array<{ id: string; fieldKey: string; multiple: boolean; options: Array<{ label: string; value: string }> }>;
 };
 
+const OPEN_CODE_COMPACT = { name: "compact", description: "Summarise the chat so far to free up space" };
 const OPEN_CODE_READY_TIMEOUT_MS = 20_000;
+const OPEN_CODE_MODELS_WAIT_MS = 8_000;
+const OPEN_CODE_DEFAULT_MODEL_WAIT_MS = 1_500;
 const OPEN_CODE_HEALTH_PROBE_TIMEOUT_MS = 1_000;
 
 const sleep = (milliseconds: number) =>
@@ -785,6 +790,7 @@ export class OpenCodeAppServer {
   private lastProcessError = "";
   private resumeOpenCodeSessionId: string | null;
   private resumedNativeSession = false;
+  private readonly skillIds = new Map<string, string>();
 
   private constructor(
     private readonly folderPath: string,
@@ -960,7 +966,7 @@ export class OpenCodeAppServer {
 
     this.baseUrl = `http://127.0.0.1:${port}`;
     await this.waitForServer();
-    const models = await this.availableModels();
+    const models = await this.firstModels();
     this.currentModel =
       models.find((model) => model.isDefault) || models[0] || null;
     if (!this.currentModel) {
@@ -1029,6 +1035,20 @@ export class OpenCodeAppServer {
     }
     if (response.status === 204) return undefined as T;
     return (await response.json()) as T;
+  }
+
+  /** OpenCode answers before its providers have settled, so the first list can be empty or lack the default. */
+  private async firstModels(): Promise<AvailableModel[]> {
+    const started = Date.now();
+    for (;;) {
+      const models = await this.availableModels();
+      const waited = Date.now() - started;
+      if (
+        models.some((model) => model.isDefault) ||
+        waited > (models.length ? OPEN_CODE_DEFAULT_MODEL_WAIT_MS : OPEN_CODE_MODELS_WAIT_MS)
+      ) return models;
+      await sleep(150);
+    }
   }
 
   private async availableModels(): Promise<AvailableModel[]> {
@@ -1308,7 +1328,7 @@ export class OpenCodeAppServer {
 
   async startTurn(
     message: string,
-    tags: { skills: AgentPromptTag[]; plugins: AgentPromptTag[] } = {
+    tags: AgentTurnTags = {
       skills: [],
       plugins: []
     },
@@ -1331,7 +1351,7 @@ export class OpenCodeAppServer {
         "OpenCode starts in Drawsy's isolated mode and has no plugins."
       );
     }
-    const availableSkills = await availableOpenCodeSkills(this.folderPath);
+    const availableSkills = await this.readSkills();
     for (const skill of tags.skills) {
       if (
         !availableSkills.some(
@@ -1407,16 +1427,6 @@ export class OpenCodeAppServer {
         text: `Selected Drawsy skill "${skill.name}":\n${body}`
       });
     }
-    if (nativeTurnSkills.length) {
-      parts.push({
-        type: "text",
-        text: `The user selected these OpenCode skills: ${nativeTurnSkills
-          .map((skill) => skill.name)
-          .join(
-            ", "
-          )}. Consider them for this request and load any relevant skill with OpenCode's native skill tool by its exact name.`
-      });
-    }
     if (connectors.length) {
       parts.push({
         type: "text",
@@ -1472,17 +1482,29 @@ export class OpenCodeAppServer {
           })
         }
       );
+      const files = [
+        ...parts.flatMap((part) =>
+          part.type === "file" && typeof part.url === "string"
+            ? [{ uri: part.url, name: stringValue(part.filename), description: "Drawsy canvas context image" }]
+            : []
+        ),
+        ...(tags.files ?? []).map((file) => ({
+          uri: pathToFileURL(file).href, name: path.relative(this.folderPath, file) || path.basename(file)
+        }))
+      ];
+      const skills = nativeTurnSkills.map((skill) => ({ id: this.skillIds.get(skill.name) ?? skill.name }));
+      if (tags.command) {
+        await this.runCommand(tags.command, message, files, skills);
+        return;
+      }
       await this.request<void>(
         `/api/session/${encodeURIComponent(this.openCodeSessionId)}/prompt`,
         {
           method: "POST",
           body: JSON.stringify({
             text: parts.map((part) => stringValue(part.text)).filter(Boolean).join("\n\n"),
-            files: parts.flatMap((part) =>
-              part.type === "file" && typeof part.url === "string"
-                ? [{ uri: part.url, name: stringValue(part.filename), description: "Drawsy canvas context image" }]
-                : []
-            ),
+            files,
+            ...(skills.length ? { skills } : {}),
             metadata: { drawsyUserPrompt: message }
           })
         }
@@ -1491,6 +1513,63 @@ export class OpenCodeAppServer {
       this.turnActive = false;
       throw error;
     }
+  }
+
+  private async runCommand(command: string, message: string, files: JsonObject[], skills: JsonObject[]) {
+    const session = `/api/session/${encodeURIComponent(this.openCodeSessionId!)}`;
+    if (command === OPEN_CODE_COMPACT.name) {
+      await this.request<void>(`${session}/compact`, { method: "POST", body: "{}" });
+      return;
+    }
+    await this.request<void>(`${session}/command`, {
+      method: "POST",
+      body: JSON.stringify({ name: command, text: message, files, skills })
+    });
+  }
+
+  private get location() {
+    return `?location%5Bdirectory%5D=${encodeURIComponent(this.folderPath)}`;
+  }
+
+  /** The skills OpenCode itself found, after Drawsy's own. */
+  private async readSkills(): Promise<AgentSkillOption[]> {
+    const [bundled, response] = await Promise.all([
+      loadBundledSkills(),
+      this.request<JsonObject>(`/api/skill${this.location}`)
+    ]);
+    const names = new Set(bundled.map((skill) => skill.name));
+    const native = (Array.isArray(response.data) ? response.data : []).map(toRecord).flatMap((skill) => {
+      const id = stringValue(skill.id);
+      const name = stringValue(skill.name) || id;
+      if (!id || !name || names.has(name)) return [];
+      this.skillIds.set(name, id);
+      return [{ name, displayName: name, description: stringValue(skill.description) || "", path: stringValue(skill.path) || id }];
+    });
+    return [...bundled, ...native];
+  }
+
+  private async readCommands(): Promise<AgentCommandOption[]> {
+    const response = await this.request<JsonObject>(`/api/command${this.location}`);
+    const commands = (Array.isArray(response.data) ? response.data : []).map(toRecord).flatMap((command) => {
+      const name = stringValue(command.name);
+      return name ? [{ name, description: stringValue(command.description) || "" }] : [];
+    });
+    return [...commands, ...(commands.some((command) => command.name === OPEN_CODE_COMPACT.name) ? [] : [OPEN_CODE_COMPACT])];
+  }
+
+  private async readOptions(): Promise<AgentOption[]> {
+    const [response, current] = await Promise.all([
+      this.request<JsonObject>(`/api/agent${this.location}`),
+      this.request<JsonObject>(`/api/session/${encodeURIComponent(this.openCodeSessionId!)}`)
+    ]);
+    const choices = (Array.isArray(response.data) ? response.data : []).map(toRecord).flatMap((agent) => {
+      const id = stringValue(agent.id);
+      return id && agent.mode !== "subagent" && agent.hidden !== true
+        ? [{ value: id, name: stringValue(agent.name) || id, description: stringValue(agent.description) || "" }] : [];
+    });
+    if (choices.length < 2) return [];
+    const value = stringValue(toRecord(current.data).agent) || choices[0]!.value;
+    return [{ id: "agent", name: "Agent", description: "Which OpenCode agent answers", value, choices }];
   }
 
   private beginTurn() {
@@ -1540,11 +1619,13 @@ export class OpenCodeAppServer {
   }
 
   async getControls(): Promise<AgentControls> {
-    const [models, apiKeyProviders, mcpStatuses, skills] = await Promise.all([
+    const [models, apiKeyProviders, mcpStatuses, skills, commands, options] = await Promise.all([
       this.availableModels(),
       this.apiKeyProviders(),
       this.request<JsonObject>("/api/mcp"),
-      availableOpenCodeSkills(this.folderPath)
+      this.readSkills(),
+      this.readCommands(),
+      this.readOptions()
     ]);
     return {
       models: models.map((model) => ({
@@ -1559,6 +1640,8 @@ export class OpenCodeAppServer {
       })),
       skills,
       plugins: [],
+      commands,
+      options,
       mcpServers: openCodeMcpServerOptions(mcpStatuses.data),
       apiKeyProviders
     };
@@ -1573,6 +1656,17 @@ export class OpenCodeAppServer {
     }
     if (settings.accessMode !== undefined || settings.internetEnabled !== undefined) {
       throw new Error("Local OpenCode uses native full-access settings.");
+    }
+    if (settings.option) {
+      const { id, value } = settings.option;
+      if (!(await this.readOptions()).some((option) =>
+        option.id === id && option.choices.some((choice) => choice.value === value))) {
+        throw new Error("That setting is not available in this session.");
+      }
+      await this.request<void>(`/api/session/${encodeURIComponent(this.openCodeSessionId!)}/agent`, {
+        method: "POST", body: JSON.stringify({ agent: value })
+      });
+      if (Object.keys(settings).length === 1) return { agent: this.metadata, controls: await this.getControls() };
     }
     const models = await this.availableModels();
     const nextModel = settings.model

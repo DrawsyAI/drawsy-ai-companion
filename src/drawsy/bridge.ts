@@ -28,6 +28,8 @@ import {
   writeFile
 } from "node:fs/promises";
 import path from "node:path";
+import { realpathSync } from "node:fs";
+import { listPaths, safePath } from "./folder-files.js";
 
 import {
   CodexAppServer,
@@ -383,6 +385,36 @@ const parsePromptTags = (value: unknown, label: string): AgentPromptTag[] => {
           candidate.name === tag.name && candidate.path === tag.path
       ) === index
   );
+};
+
+const MAX_TAGGED_FILES = 20;
+
+/** The files and folders a message names with @, checked against the folder this chat works in. */
+const parseTaggedFiles = (value: unknown, folder: string): string[] => {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > MAX_TAGGED_FILES) {
+    throw new BridgeRequestError(400, "files_invalid", `Tag up to ${MAX_TAGGED_FILES} files in one message.`);
+  }
+  return [...new Set(value)].map((name) => {
+    const full = typeof name === "string" ? safePath(folder, name.replace(/\/$/, "")) : null;
+    let real = "";
+    try { real = full ? realpathSync(full) : ""; } catch { /* Reported below. */ }
+    const root = realpathSync(folder);
+    if (!full || !real || (real !== root && !real.startsWith(root + path.sep))) {
+      throw new BridgeRequestError(400, "file_unavailable", `${typeof name === "string" ? name : "That file"} is no longer in this folder.`);
+    }
+    return full;
+  });
+};
+
+/** What follows a command's name in the message that runs it. */
+const readCommand = (command: unknown, message: string) => {
+  if (command === undefined) return null;
+  const start = `/${String(command)}`;
+  if (typeof command !== "string" || !command || (message !== start && !(message.startsWith(start) && /\s/.test(message[start.length]!)))) {
+    throw new BridgeRequestError(400, "command_invalid", "A command must start the message that runs it.");
+  }
+  return { name: command, text: message.slice(start.length).trim() };
 };
 
 const parseLocalPreferences = (
@@ -2582,6 +2614,14 @@ export const createDrawsyBridge = (
         return;
       }
 
+      const pathsMatch = url.pathname.match(/^\/v1\/sessions\/([^/]+)\/paths$/);
+      if (request.method === "GET" && pathsMatch) {
+        const session = publicSession(request, response, decodeURIComponent(pathsMatch[1]!));
+        if (!session) return;
+        json(response, 200, await listPaths(session.folder.path));
+        return;
+      }
+
       const turnMatch = url.pathname.match(/^\/v1\/sessions\/([^/]+)\/turns$/);
       if (request.method === "POST" && turnMatch) {
         const session = publicSession(
@@ -2648,6 +2688,8 @@ export const createDrawsyBridge = (
           );
         }
         if (body.turnId !== undefined && (typeof body.turnId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.turnId))) throw new BridgeRequestError(400, "turn_id_invalid", "turnId must be a UUID.");
+        const command = readCommand(body.command, message);
+        const files = parseTaggedFiles(body.files, session.folder.path);
         session.generationMode = generationMode;
         session.activeDrawMode = drawMode;
         session.activeConnectorTurn = connectorTurn;
@@ -2657,7 +2699,7 @@ export const createDrawsyBridge = (
         session.lastTurnStatus = { turnId: session.activeTurnId, status: "inProgress" };
         session.turnStartPending = true;
         try {
-          let prompt = message;
+          let prompt = command ? command.text : message;
           if (body.browserTabIds !== undefined) {
             const ids = body.browserTabIds;
             if (!Array.isArray(ids) || ids.length < 1 || ids.length > 3 ||
@@ -2665,7 +2707,7 @@ export const createDrawsyBridge = (
               throw new BridgeRequestError(400, "browser_tabs_invalid", "Choose up to three browser tabs.");
             }
             try {
-              prompt = withBrowserTabContext(message, await browserTabs.snapshots(session, ids));
+              prompt = withBrowserTabContext(prompt, await browserTabs.snapshots(session, ids));
             } catch (error) {
               throw new BridgeRequestError(
                 409,
@@ -2678,7 +2720,9 @@ export const createDrawsyBridge = (
             prompt,
             {
               skills: parsePromptTags(body.skills, "skills"),
-              plugins: parsePromptTags(body.plugins, "plugins")
+              plugins: parsePromptTags(body.plugins, "plugins"),
+              ...(command ? { command: command.name } : {}),
+              ...(files.length ? { files } : {})
             },
             contexts,
             connectorTurn?.sources || [],
@@ -2803,7 +2847,8 @@ export const createDrawsyBridge = (
           "modelProvider",
           "effort",
           "accessMode",
-          "internetEnabled"
+          "internetEnabled",
+          "option"
         ]);
         if (Object.keys(body).some((key) => !allowedKeys.has(key))) {
           json(response, 400, {
@@ -2823,7 +2868,9 @@ export const createDrawsyBridge = (
             body.accessMode !== "workspace" &&
             body.accessMode !== "readOnly") ||
           (body.internetEnabled !== undefined &&
-            typeof body.internetEnabled !== "boolean")
+            typeof body.internetEnabled !== "boolean") ||
+          (body.option !== undefined &&
+            (!isRecord(body.option) || typeof body.option.id !== "string" || typeof body.option.value !== "string"))
         ) {
           json(response, 400, {
             error: {

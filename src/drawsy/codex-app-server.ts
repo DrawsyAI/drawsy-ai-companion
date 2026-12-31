@@ -14,11 +14,13 @@ import type {
   AgentControls,
   AgentMetadata,
   AgentModelOption,
+  AgentOption,
   AgentPluginOption,
   AgentPromptTag,
   AgentRecoveryDiagnostic,
   AgentSkillOption,
   AgentSettingsPatch,
+  AgentTurnTags,
   AiResourceId,
   BridgeEvent,
   DrawsySurfaceKind,
@@ -850,6 +852,11 @@ export const codexSkillInputs = (skills: readonly AgentPromptTag[]) =>
     })
   );
 
+const CODEX_COMMANDS = [
+  { name: "compact", description: "Summarise the chat so far to free up space" },
+  { name: "review", description: "Review the changes in this folder", hint: "what to look at" }
+];
+
 export const autoLoadedBundledSkills = async (
   surfaceKind: DrawsySurfaceKind,
   generationMode: "fast" | "draw",
@@ -1092,6 +1099,7 @@ export class CodexAppServer {
   private nativeBrowserFailureInterruptSent = false;
   private agentMetadata: AgentMetadata | null = null;
   private lastControls: AgentControls | null = null;
+  private collaborationMode = "default";
   private threadBaseConfig: JsonObject | null = null;
   private nativeChromeAvailable = false;
   private nativeChromePluginId: string | null = null;
@@ -1617,7 +1625,7 @@ export class CodexAppServer {
 
   async startTurn(
     message: string,
-    tags: { skills: AgentPromptTag[]; plugins: AgentPromptTag[] } = {
+    tags: AgentTurnTags = {
       skills: [],
       plugins: [],
     },
@@ -1636,6 +1644,7 @@ export class CodexAppServer {
           : "Codex is not ready."
       );
     }
+    if (tags.command) return this.runCommand(tags.command, message);
     const controls = this.lastControls || (await this.getControls());
     for (const skill of tags.skills) {
       if (
@@ -1840,6 +1849,29 @@ export class CodexAppServer {
     }
   }
 
+  /** Codex gives its slash commands to other apps as requests of their own. */
+  private async runCommand(command: string, message: string) {
+    if (!CODEX_COMMANDS.some((option) => option.name === command)) throw new Error(`Command is not available: ${command}`);
+    this.turnActive = true;
+    this.activeTurnId = null;
+    this.turnUsageModel = undefined;
+    this.hasSubmittedTurn = true;
+    try {
+      const result = (command === "review"
+        ? await this.request("review/start", {
+          threadId: this.threadId,
+          target: message ? { type: "custom", instructions: message } : { type: "uncommittedChanges" }
+        })
+        : await this.request("thread/compact/start", { threadId: this.threadId })) as JsonObject;
+      const turn = isRecord(result.turn) ? result.turn : {};
+      if (typeof turn.id === "string") this.activeTurnId = turn.id;
+    } catch (error) {
+      this.turnActive = false;
+      this.activeTurnId = null;
+      throw error;
+    }
+  }
+
   async interruptTurn() {
     if (!this.threadId || !this.turnActive || !this.activeTurnId) {
       throw new Error("No Codex turn is running.");
@@ -1865,7 +1897,7 @@ export class CodexAppServer {
     if (!this.threadId) {
       throw new Error("Codex is not ready.");
     }
-    const [modelsResult, skillsResult, pluginsResult, mcpResult] =
+    const [modelsResult, skillsResult, pluginsResult, mcpResult, modesResult] =
       (await Promise.all([
         this.request("model/list", { limit: 100, includeHidden: false }),
         this.request("skills/list", { cwds: [this.folderPath] }),
@@ -1878,7 +1910,12 @@ export class CodexAppServer {
           detail: "toolsAndAuthOnly",
           threadId: this.threadId,
         }),
-      ])) as [JsonObject, JsonObject, JsonObject, JsonObject];
+        // Not every Codex has modes. Without them the rest of the list still counts.
+        this.request("collaborationMode/list", {}).catch((error) => {
+          if (!(error instanceof CodexRpcError)) throw error;
+          return {};
+        })
+      ])) as [JsonObject, JsonObject, JsonObject, JsonObject, JsonObject];
 
     const models = Array.isArray(modelsResult.data)
       ? modelsResult.data.flatMap((value): AgentModelOption[] => {
@@ -2089,11 +2126,30 @@ export class CodexAppServer {
       models,
       skills: availableSkills,
       plugins,
+      commands: CODEX_COMMANDS,
+      options: this.readOptions(modesResult, modelsResult),
       mcpServers,
       apiKeyProviders: [],
     };
     this.lastControls = controls;
     return controls;
+  }
+
+  private readOptions(modesResult: JsonObject, modelsResult: JsonObject): AgentOption[] {
+    const list = (value: unknown) => Array.isArray(value) ? value.filter(isRecord) : [];
+    const modes = list(modesResult.data).flatMap((mode) =>
+      typeof mode.mode === "string" ? [{ value: mode.mode, name: String(mode.name || mode.mode), description: "" }] : []);
+    const model = list(modelsResult.data).find((item) => item.model === this.agentMetadata?.model);
+    const tiers = list(model?.serviceTiers).flatMap((tier) =>
+      typeof tier.id === "string" ? [{ value: tier.id, name: String(tier.name || tier.id), description: String(tier.description || "") }] : []);
+    return [
+      ...(modes.length > 1 ? [{ id: "mode", name: "Mode", description: "How Codex works with you", value: this.collaborationMode, choices: modes }] : []),
+      ...(tiers.length ? [{
+        id: "speed", name: "Speed", description: "How fast this model answers",
+        value: this.agentMetadata?.serviceTier || "standard",
+        choices: [{ value: "standard", name: "Standard", description: "" }, ...tiers]
+      }] : [])
+    ];
   }
 
   async updateSettings(settings: AgentSettingsPatch) {
@@ -2126,14 +2182,32 @@ export class CodexAppServer {
       throw new Error("That reasoning level is not available for this model.");
     }
 
+    const { option } = settings;
+    if (option && !controls.options?.some((item) => item.id === option.id && item.choices.some((choice) => choice.value === option.value))) {
+      throw new Error("That setting is not available in this session.");
+    }
+    const mode = option?.id === "mode" ? option.value : this.collaborationMode;
+    const model = selectedModel?.model || this.agentMetadata.model;
+    // A tier belongs to a model, so another model starts at its standard speed.
+    const tier = option?.id === "speed" ? (option.value === "standard" ? null : option.value) : selectedModel ? null : undefined;
+
     await this.request("thread/settings/update", {
       threadId: this.threadId,
       cwd: this.folderPath,
       approvalPolicy: "never",
       sandboxPolicy: { type: "dangerFullAccess" },
       ...(selectedModel ? { model: selectedModel.model } : {}),
-      ...(settings.effort ? { effort: settings.effort } : {})
+      ...(settings.effort ? { effort: settings.effort } : {}),
+      ...(tier !== undefined ? { serviceTier: tier } : {}),
+      // A mode carries its own model, so it is sent again whenever either changes.
+      ...(option?.id === "mode" || mode !== "default" ? {
+        collaborationMode: { mode, settings: {
+          model, reasoning_effort: settings.effort || this.agentMetadata.reasoningEffort, developer_instructions: null
+        } }
+      } : {})
     });
+    this.collaborationMode = mode;
+    if (tier !== undefined) this.agentMetadata.serviceTier = tier;
     if (selectedModel) this.agentMetadata.model = selectedModel.model;
     if (settings.effort) this.agentMetadata.reasoningEffort = settings.effort;
     return { agent: this.metadata, controls: await this.getControls() };

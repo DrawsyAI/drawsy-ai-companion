@@ -752,6 +752,7 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
       ] }] } } });
     }
   }
+  if (message.method === "collaborationMode/list") send({ id: message.id, result: { data: [{ name: "Plan", mode: "plan" }, { name: "Default", mode: "default" }] } });
   if (message.method === "model/list") send({ id: message.id, result: { data: [
     { id: "gpt-test", model: "gpt-test", displayName: "GPT Test", description: "Current model", hidden: false, supportedReasoningEfforts: [{ reasoningEffort: "medium", description: "Balanced" }], defaultReasoningEffort: "medium", isDefault: true },
     { id: "gpt-next", model: "gpt-next", displayName: "GPT Next", description: "Next model", hidden: false, supportedReasoningEfforts: [{ reasoningEffort: "high", description: "Deeper" }], defaultReasoningEffort: "high", isDefault: false }
