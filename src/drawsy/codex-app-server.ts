@@ -2107,7 +2107,8 @@ export class CodexAppServer {
               name: server.name,
               toolCount: tools.length,
               authStatus:
-                typeof server.authStatus === "string"
+                typeof server.toolsError === "string" && server.toolsError && server.authStatus !== "notLoggedIn" ? "failed"
+                : typeof server.authStatus === "string"
                   ? server.authStatus
                   : "unsupported",
             },

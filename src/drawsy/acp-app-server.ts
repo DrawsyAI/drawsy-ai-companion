@@ -12,6 +12,7 @@ import type {
   AgentCommandOption, AgentConnectorSource, AgentContextCapture, AgentControls, AgentMetadata,
   AgentOption, AgentSettingsPatch, AgentTurnTags, AiResourceId, BridgeEvent, DrawsySurfaceKind
 } from "./protocol.js";
+import { harnessTools } from "./harness-tools.js";
 import { StdioJsonRpc, StdioJsonRpcError } from "./stdio-json-rpc.js";
 import { acpLaunch, type AcpEngine } from "./acp-binary.js";
 
@@ -48,6 +49,7 @@ export class AcpAppServer {
   private models: Record<string, unknown> = {};
   private modes: Record<string, unknown> = {};
   private commands: AgentCommandOption[] | null = null;
+  private readonly ownTools: (() => AgentControls["mcpServers"]) | null;
   private commandsArrived: (() => void) | null = null;
   private runningCommand = "";
   private sessionId: string | null = null;
@@ -66,6 +68,8 @@ export class AcpAppServer {
     private readonly session: SessionConfig,
     private readonly emit: (event: BridgeEvent) => void
   ) {
+    // Antigravity and Grok do not say how their list reads, so only Claude's is shown.
+    this.ownTools = session.engine === "claude" ? harnessTools("claude", cwd) : null;
     const { name, command, args } = acpLaunch(session.engine);
     this.rpc = new StdioJsonRpc(name, this.onNotification, this.onRequest);
     this.rpc.start(command, args, {
@@ -421,7 +425,7 @@ export class AcpAppServer {
       plugins: [],
       commands: await this.readCommands(),
       options: this.options,
-      mcpServers: [{ name: "drawsy", authStatus: "unsupported" }],
+      mcpServers: [{ name: "drawsy", authStatus: "connected" }, ...this.ownTools?.() ?? []],
       apiKeyProviders: []
     };
   }

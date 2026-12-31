@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
+import { harnessTools } from "./harness-tools.js";
 import {
   autoLoadedBundledSkills,
   getDeveloperInstructions,
@@ -765,6 +766,8 @@ export class PiAppServer {
   ) {}
 
   private get engine(): AgentEngine { return this.session?.engine || "pi"; }
+  private tools: (() => AgentControls["mcpServers"]) | null = null;
+  private ownTools() { return (this.tools ??= harnessTools("pi", this.folderPath))(); }
   private get label() { return this.engine === "omp" ? "OMP" : "Pi"; }
 
   static async start(folderPath: string, session: PiSessionConfig, emit: (event: BridgeEvent) => void) {
@@ -1215,7 +1218,11 @@ export class PiAppServer {
       skills,
       plugins: [],
       commands: commands.map(({ native: _native, ...command }) => command),
-      mcpServers: [{ name: "drawsy", authStatus: this.mcpReady ? "connected" : "connecting" }],
+      mcpServers: [
+        { name: "drawsy", authStatus: this.mcpReady ? "connected" : "connecting" },
+        // OMP has no command that lists them.
+        ...(this.engine === "pi" ? this.ownTools() : [])
+      ],
       apiKeyProviders: []
     };
   }
