@@ -68,6 +68,8 @@ drawsy-companion setup
 
 For Bun, replace the install command with `bun add --global --ignore-scripts @drawsy/companion@latest`. Check that each command succeeds before continuing. Running the npx command again selects the latest package.
 
+Harnesses update through their own installers. See [harness versions and updates](harness-compatibility.md).
+
 ## Uninstall
 
 ```sh

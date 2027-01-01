@@ -56,9 +56,13 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $codexInstall = Join-Path $env:RUNNER_TEMP "Drawsy Codex CLI"
-          npm install --prefix "$codexInstall" --no-audit --no-fund @openai/codex@0.162.1
-          if ($LASTEXITCODE -ne 0) { throw "CI-only Codex installation failed." }
-          $env:DRAWSY_CODEX_BIN = Join-Path $codexInstall "node_modules/.bin/codex.cmd"
-          node scripts/check-windows-codex.mjs
-          if ($LASTEXITCODE -ne 0) { throw "Native Windows Codex session check failed." }
+          foreach ($codexVersion in @("0.162.1", "latest")) {
+            $codexInstall = Join-Path $env:RUNNER_TEMP "Drawsy Codex CLI $codexVersion"
+            npm install --prefix "$codexInstall" --no-audit --no-fund "@openai/codex@$codexVersion"
+            if ($LASTEXITCODE -ne 0) { throw "CI-only Codex $codexVersion installation failed." }
+            $env:DRAWSY_CODEX_BIN = Join-Path $codexInstall "node_modules/.bin/codex.cmd"
+            & $env:DRAWSY_CODEX_BIN --version
+            if ($LASTEXITCODE -ne 0) { throw "Codex $codexVersion version check failed." }
+            node scripts/check-windows-codex.mjs
+            if ($LASTEXITCODE -ne 0) { throw "Native Windows Codex $codexVersion session check failed." }
+          }
