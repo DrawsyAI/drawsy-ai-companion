@@ -14,7 +14,7 @@ import type {
 } from "./protocol.js";
 import { harnessTools } from "./harness-tools.js";
 import { StdioJsonRpc, StdioJsonRpcError } from "./stdio-json-rpc.js";
-import { acpLaunch, type AcpEngine } from "./acp-binary.js";
+import { acpEnvironment, acpLaunch, type AcpEngine } from "./acp-binary.js";
 
 type SessionConfig = {
   id: string;
