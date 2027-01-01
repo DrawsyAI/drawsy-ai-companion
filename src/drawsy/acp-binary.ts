@@ -50,5 +50,5 @@ export const readAcpStatus = (engine: AcpEngine): { id: AcpEngine; name: string;
 };
 
 /** Claude ACP supports selecting the separately installed native CLI. */
-export const acpEnvironment = (engine: AcpEngine, base: NodeJS.ProcessEnv = executableEnvironment()) =>
-  engine === "claude" ? claudeCodeEnvironment(base) : base;
+export const acpEnvironment = (engine: AcpEngine, base: NodeJS.ProcessEnv = executableEnvironment(), adapterExecutable?: string) =>
+  engine === "claude" ? claudeCodeEnvironment(base, adapterExecutable) : base;

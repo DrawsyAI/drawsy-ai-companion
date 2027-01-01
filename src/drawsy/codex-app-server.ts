@@ -1140,6 +1140,8 @@ export class CodexAppServer {
   private agentMetadata: AgentMetadata | null = null;
   private lastControls: AgentControls | null = null;
   private collaborationMode = "default";
+  private threadSettingsSupported: boolean | null = null;
+  private legacyCollaborationMode = false;
   private threadBaseConfig: JsonObject | null = null;
   private drawsyServerName = "drawsy";
   private nativeChromeAvailable = false;
@@ -1796,6 +1798,16 @@ export class CodexAppServer {
         cwd: this.folderPath,
         sandboxPolicy: { type: "dangerFullAccess" },
         approvalPolicy: "never",
+        ...(this.threadSettingsSupported === false && this.agentMetadata ? {
+          model: this.agentMetadata.model,
+          ...(this.agentMetadata.reasoningEffort ? { effort: this.agentMetadata.reasoningEffort } : {}),
+          serviceTier: this.agentMetadata.serviceTier,
+          ...(this.legacyCollaborationMode ? { collaborationMode: {
+            mode: this.collaborationMode, settings: {
+              model: this.agentMetadata.model, reasoning_effort: this.agentMetadata.reasoningEffort, developer_instructions: null
+            }
+          } } : {})
+        } : {}),
         input: [
           ...(await codexSkillInputs(turnSkills)),
           ...turnPlugins.map((plugin) => ({ type: "mention", ...plugin })),
@@ -2249,21 +2261,36 @@ export class CodexAppServer {
     // A tier belongs to a model, so another model starts at its standard speed.
     const tier = option?.id === "speed" ? (option.value === "standard" ? null : option.value) : selectedModel ? null : undefined;
 
-    await this.request("thread/settings/update", {
-      threadId: this.threadId,
-      cwd: this.folderPath,
-      approvalPolicy: "never",
-      sandboxPolicy: { type: "dangerFullAccess" },
-      ...(selectedModel ? { model: selectedModel.model } : {}),
-      ...(settings.effort ? { effort: settings.effort } : {}),
-      ...(tier !== undefined ? { serviceTier: tier } : {}),
-      // A mode carries its own model, so it is sent again whenever either changes.
-      ...(option?.id === "mode" || mode !== "default" ? {
-        collaborationMode: { mode, settings: {
-          model, reasoning_effort: settings.effort || this.agentMetadata.reasoningEffort, developer_instructions: null
-        } }
-      } : {})
-    });
+    if (this.threadSettingsSupported !== false) {
+      try {
+        await this.request("thread/settings/update", {
+          threadId: this.threadId,
+          cwd: this.folderPath,
+          approvalPolicy: "never",
+          sandboxPolicy: { type: "dangerFullAccess" },
+          ...(selectedModel ? { model: selectedModel.model } : {}),
+          ...(settings.effort ? { effort: settings.effort } : {}),
+          ...(tier !== undefined ? { serviceTier: tier } : {}),
+          // A mode carries its own model, so it is sent again whenever either changes.
+          ...(option?.id === "mode" || mode !== "default" ? {
+            collaborationMode: { mode, settings: {
+              model, reasoning_effort: settings.effort || this.agentMetadata.reasoningEffort, developer_instructions: null
+            } }
+          } : {})
+        });
+        this.threadSettingsSupported = true;
+      } catch (error) {
+        const missingMethod = error instanceof CodexRpcError && (
+          error.code === -32601 ||
+          (error.code === -32600 && error.message.includes("unknown variant `thread/settings/update`"))
+        );
+        if (!missingMethod) throw error;
+        this.threadSettingsSupported = false;
+      }
+    }
+    if (this.threadSettingsSupported === false && option?.id === "mode") {
+      this.legacyCollaborationMode = true;
+    }
     this.collaborationMode = mode;
     if (tier !== undefined) this.agentMetadata.serviceTier = tier;
     if (selectedModel) this.agentMetadata.model = selectedModel.model;

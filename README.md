@@ -44,6 +44,8 @@ Companion discovers executables on its process `PATH` and the user's login-shell
 
 Antigravity uses Google's [Antigravity CLI ACP server](https://antigravity.google/docs/cli/acp). Install an ACP-capable `agy`, then sign in through Antigravity. Claude uses the [Claude Agent ACP adapter](https://github.com/agentclientprotocol/claude-agent-acp). Install `@agentclientprotocol/claude-agent-acp` so `claude-agent-acp` is on PATH, and configure authentication through Claude. Set `DRAWSY_AGY_BIN` or `DRAWSY_CLAUDE_ACP_BIN` if needed to point Drawsy to an executable.
 
+See [harness versions and updates](docs/harness-compatibility.md) for how Companion uses installed versions and how package updates reach users.
+
 ## Native canvas control
 
 Harnesses receive Drawsy's native canvas control tools for local visual interaction and structured canvas tools through the session-scoped MCP. These tools are provided by the installed harness and active native profile; Companion does not bundle a separate browser runtime or supply provider credentials.
