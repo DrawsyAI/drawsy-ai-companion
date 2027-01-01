@@ -82,7 +82,7 @@ These are how Drawsy's tools behave; most failed polish passes come from ignorin
 
 **Mode limits.**
 
-- Fast Mode accepts updates to existing ids only. Render with `render_diagram_code` as usual, then polish its returned `elementIds` in place (color by meaning, shape vocabulary, alignment, typography) in one focused pass and one check. Skip shadows, stacked copies and new annotations, and tell the user a normal (non-Fast) turn can add depth.
+- Do not apply polish or review passes to a new Fast Mode diagram. Its successful `render_diagram_code` placement is complete; the renderer owns layout and visual quality. Fast Mode accepts updates to existing ids for an explicit request to restyle existing objects.
 - In Draw mode, `control_canvas` is the only way to change the canvas. Read capabilities, then use `set_style` on selections for restyling, `set_tool` with a `shapeKind` for shape variants, and drags for placement. A shape you draw lands on top, so draw a backing shape before the node it sits behind.
 - If library or image tools are not available in this session, do without them.
 

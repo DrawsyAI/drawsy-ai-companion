@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Drawsy AI Companion</title>
+  <link rel="stylesheet" href="status.css">
+</head>
+<body>
+  <main aria-live="polite" aria-atomic="true">
+    <section>
+      <div id="copy">
+        <div hidden id="success" aria-hidden="true">✓</div>
+        <h1>Welcome to Drawsy AI</h1>
+        <p id="description">Companion connects your canvas to AI tools on this computer.</p>
+        <div id="actions"><span class="spinner">Starting Companion…</span></div>
+        <p id="error" hidden></p>
+      </div>
+      <div id="art" aria-hidden="true">
+        <svg viewBox="0 0 225 127" fill="none" stroke-linejoin="round" stroke-linecap="round">
+          <path d="M106 92q-3-8-14-18m36 13q1-10 5-24m14 30q7-7 16-11" stroke="#96c5ed" stroke-width="4.3"/>
+        </svg>
+        <img src="mascot.webp" alt="">
+      </div>
+    </section>
+    <footer hidden></footer>
+  </main>
+</body>
+</html>

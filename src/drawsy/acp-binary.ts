@@ -1,5 +1,7 @@
+import { executableEnvironment, executableSearchPath } from "./executable-resolver.js";
+import { claudeCodeEnvironment } from "./claude-native.js";
 import { existsSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 import { homedir } from "node:os";
 import { spawnNativeCliSync } from "./native-cli.js";
 
@@ -17,7 +19,7 @@ const candidates = (engine: AcpEngine) => {
   const configured = process.env[override]?.trim();
   if (configured) return [configured];
   const directories = [
-    ...(process.env.PATH ?? "").split(delimiter).filter(Boolean),
+    ...executableSearchPath(),
     join(homedir(), ".local", "bin"),
     ...(process.platform === "win32" && process.env.APPDATA ? [join(process.env.APPDATA, "npm")] : [])
   ];
@@ -32,14 +34,21 @@ export const acpLaunch = (engine: AcpEngine) => {
   return { name: definition.name, command: status.path, args: definition.args };
 };
 
-export const readAcpStatus = (engine: AcpEngine) => {
+export const readAcpStatus = (engine: AcpEngine): { id: AcpEngine; name: string; installed: boolean; path?: string; version?: string } => {
   const { name } = definitions[engine];
   for (const executable of candidates(engine)) {
     if (!existsSync(executable)) continue;
     const result = spawnNativeCliSync(executable, engine === "antigravity" ? ["acp", "--help"] : ["--version"], {
       encoding: "utf8", timeout: 2_000, windowsHide: true
     });
-    if (!result.error && result.status === 0) return { id: engine, name, installed: true, path: executable };
+    if (!result.error && result.status === 0) {
+      const version = engine === "claude" ? `${result.stdout}\n${result.stderr}`.match(/\b(\d+\.\d+\.\d+)\b/)?.[1] : undefined;
+      return { id: engine, name, installed: true, path: executable, ...(version ? { version } : {}) };
+    }
   }
   return { id: engine, name, installed: false };
 };
+
+/** Claude ACP supports selecting the separately installed native CLI. */
+export const acpEnvironment = (engine: AcpEngine, base: NodeJS.ProcessEnv = executableEnvironment()) =>
+  engine === "claude" ? claudeCodeEnvironment(base) : base;

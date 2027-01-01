@@ -1,3 +1,4 @@
+import { FastDiagramOutput } from "./fast-diagram-output.js";
 import { AcpAppServer } from "./acp-app-server.js";
 import { isAcpEngine } from "./acp-binary.js";
 import { QUESTION_TOOL_TIMEOUT_MS, questionToolInput, type QuestionToolReply } from "./question-tool.js";
@@ -28,6 +29,8 @@ import {
   writeFile
 } from "node:fs/promises";
 import path from "node:path";
+import { realpathSync } from "node:fs";
+import { listPaths, safePath } from "./folder-files.js";
 
 import {
   CodexAppServer,
@@ -385,6 +388,36 @@ const parsePromptTags = (value: unknown, label: string): AgentPromptTag[] => {
   );
 };
 
+const MAX_TAGGED_FILES = 20;
+
+/** The files and folders a message names with @, checked against the folder this chat works in. */
+const parseTaggedFiles = (value: unknown, folder: string): string[] => {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > MAX_TAGGED_FILES) {
+    throw new BridgeRequestError(400, "files_invalid", `Tag up to ${MAX_TAGGED_FILES} files in one message.`);
+  }
+  return [...new Set(value)].map((name) => {
+    const full = typeof name === "string" ? safePath(folder, name.replace(/\/$/, "")) : null;
+    let real = "";
+    try { real = full ? realpathSync(full) : ""; } catch { /* Reported below. */ }
+    const root = realpathSync(folder);
+    if (!full || !real || (real !== root && !real.startsWith(root + path.sep))) {
+      throw new BridgeRequestError(400, "file_unavailable", `${typeof name === "string" ? name : "That file"} is no longer in this folder.`);
+    }
+    return full;
+  });
+};
+
+/** What follows a command's name in the message that runs it. */
+const readCommand = (command: unknown, message: string) => {
+  if (command === undefined) return null;
+  const start = `/${String(command)}`;
+  if (typeof command !== "string" || !command || (message !== start && !(message.startsWith(start) && /\s/.test(message[start.length]!)))) {
+    throw new BridgeRequestError(400, "command_invalid", "A command must start the message that runs it.");
+  }
+  return { name: command, text: message.slice(start.length).trim() };
+};
+
 const parseLocalPreferences = (
   value: Record<string, unknown>
 ): Omit<LocalConversationPreferences, "updatedAt"> => {
@@ -492,6 +525,8 @@ export const createDrawsyBridge = (
     host?: string;
     allowedOrigins?: string[];
     folderPicker?: () => Promise<PickedFolder>;
+    readEngines?: () => Promise<ReturnType<typeof readLocalEngineStatus>>;
+    onConnectedEngines?: (engines: AgentEngine[]) => void;
     connectorBackendUrl?: string | null;
     version?: string;
   } = {}
@@ -532,6 +567,23 @@ export const createDrawsyBridge = (
     options.version || process.env.DRAWSY_COMPANION_VERSION || "0.1.0";
   const selections = new Map<string, FolderSelection>();
   const sessions = new Map<string, Session>();
+  const fastDiagramOutputs = new WeakMap<Session, FastDiagramOutput>();
+  const fastDiagramMessageIds = new WeakMap<Session, Set<string>>();
+  // Only authenticated event subscribers represent a live client. Sessions
+  // themselves can stay open for 30 minutes after a browser disconnects.
+  const reportConnections = () => {
+    if (!options.onConnectedEngines) return;
+    const active = new Set<AgentEngine>();
+    for (const session of sessions.values()) {
+      if (session.clients.size) active.add(session.engine);
+    }
+    // The desktop observer must never interrupt an event stream or session cleanup.
+    try {
+      options.onConnectedEngines([...active]);
+    } catch (error) {
+      console.warn("Could not update Companion connection status.", error);
+    }
+  };
   const browserTabs = new BrowserTabs();
   const conversationSessions = new Map<string, Session>();
   const conversationStartLocks = new Map<string, Promise<void>>();
@@ -707,6 +759,7 @@ export const createDrawsyBridge = (
   const closeSession = (session: Session, event?: BridgeEvent) => {
     if (event) emit(session, event);
     sessions.delete(session.id);
+    if (session.clients.size) reportConnections();
     for (const reply of session.toolQuestionReplies.values()) {
       reply({ dismissed: true });
     }
@@ -1351,8 +1404,10 @@ export const createDrawsyBridge = (
       previewRequest?: LivePreviewRequest;
       libraryRequest?: CanvasLibraryRequest;
       controlRequest?: CanvasControlRequest;
-    } = {}
+    } = {},
+    streamedFinal = false
   ) => {
+    if (action === "diagram" && !streamedFinal) fastDiagramOutputs.get(session)?.usedRenderTool();
     assertCanvasActionAllowed(session, action, options.libraryRequest);
     if (
       (session.surfaceKind !== "canvas" &&
@@ -1381,6 +1436,31 @@ export const createDrawsyBridge = (
       }, configuredCanvasRequestTimeout);
       session.canvasPending.set(requestId, { resolve, reject, timer });
     });
+  };
+
+  const forwardAgentEvent = (session: Session, event: BridgeEvent) => {
+    const publish = (next: BridgeEvent) => {
+      if (next.type === "diagram.source" && next.data.operationId && session.conversationId) {
+        const known = fastDiagramMessageIds.get(session) ?? new Set<string>();
+        fastDiagramMessageIds.set(session, known);
+        if (!known.has(next.data.itemId)) {
+          known.add(next.data.itemId);
+          void localConversations.rememberFastDiagramMessage(session.conversationId, next.data.itemId).catch(() => console.warn("Drawsy could not save the generated diagram message identity."));
+        }
+      }
+      if (session.engine === "codex") emitCodexEvent(session, next);
+      else emit(session, next);
+    };
+    let output = fastDiagramOutputs.get(session);
+    if (!output) {
+      output = new FastDiagramOutput(
+        () => ({ turnId: session.activeTurnId, enabled: session.activeGenerationMode === "fast" && session.surfaceKind === "canvas" && Boolean(session.canvasId) }),
+        publish,
+        (diagramRequest) => requestCanvas(session, "diagram", { diagramRequest }, true)
+      );
+      fastDiagramOutputs.set(session, output);
+    }
+    if (!output.handle(event)) publish(event);
   };
 
   const readGeneratedImageBytes = async (generated: {
@@ -1884,7 +1964,7 @@ export const createDrawsyBridge = (
 
       if (request.method === "GET" && url.pathname === "/v1/engines") {
         json(response, 200, {
-          engines: readLocalEngineStatus(),
+          engines: options.readEngines ? await options.readEngines() : readLocalEngineStatus(),
           generationModes: ["draw", "fast"],
           nativeCanvasControl: true,
           library: true
@@ -2245,9 +2325,8 @@ export const createDrawsyBridge = (
               existingConversationSession.folder.path === folder.path
             ) {
               try {
-                const messages = (
-                  await existingConversationSession.agent.getConversationMessages()
-                ).map((message) =>
+                const history = await existingConversationSession.agent.getConversationMessages();
+                const messages = (await localConversations.visibleMessages(conversationId, fastDiagramOutputs.get(existingConversationSession)?.visibleHistory(history) ?? history)).map((message) =>
                   message.role === "assistant"
                     ? {
                         ...message,
@@ -2295,8 +2374,7 @@ export const createDrawsyBridge = (
           const startupSubagents: Array<Extract<BridgeEvent, { type: "subagent.updated" }>> = [];
           const onAgentEvent = (event: BridgeEvent) => {
             if (sessionRef) {
-              if (engine === "codex") emitCodexEvent(sessionRef, event);
-              else emit(sessionRef, event);
+              forwardAgentEvent(sessionRef, event);
             } else if (event.type === "subagent.updated") {
               startupSubagents.push(event);
             }
@@ -2466,7 +2544,7 @@ export const createDrawsyBridge = (
           );
           let messages;
           try {
-            messages = (await agent.getConversationMessages()).map((message) =>
+            messages = (await localConversations.visibleMessages(conversationId, await agent.getConversationMessages())).map((message) =>
               message.role === "assistant"
                 ? {
                     ...message,
@@ -2525,11 +2603,15 @@ export const createDrawsyBridge = (
             }
           })}\n`
         );
+        const diagram = fastDiagramOutputs.get(session)?.snapshot();
+        if (diagram) response.write(`${JSON.stringify(diagram)}\n`);
         const heartbeat = setInterval(() => response.write("\n"), 15_000);
-        request.on("close", () => {
+        response.once("close", () => {
           clearInterval(heartbeat);
           session.clients.delete(response);
+          if (sessions.has(session.id) && !session.clients.size) reportConnections();
         });
+        if (session.clients.size === 1) reportConnections();
         return;
       }
 
@@ -2579,6 +2661,14 @@ export const createDrawsyBridge = (
         } finally {
           session.questionReplies.delete(requestId);
         }
+        return;
+      }
+
+      const pathsMatch = url.pathname.match(/^\/v1\/sessions\/([^/]+)\/paths$/);
+      if (request.method === "GET" && pathsMatch) {
+        const session = publicSession(request, response, decodeURIComponent(pathsMatch[1]!));
+        if (!session) return;
+        json(response, 200, await listPaths(session.folder.path));
         return;
       }
 
@@ -2648,6 +2738,8 @@ export const createDrawsyBridge = (
           );
         }
         if (body.turnId !== undefined && (typeof body.turnId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.turnId))) throw new BridgeRequestError(400, "turn_id_invalid", "turnId must be a UUID.");
+        const command = readCommand(body.command, message);
+        const files = parseTaggedFiles(body.files, session.folder.path);
         session.generationMode = generationMode;
         session.activeDrawMode = drawMode;
         session.activeConnectorTurn = connectorTurn;
@@ -2657,7 +2749,7 @@ export const createDrawsyBridge = (
         session.lastTurnStatus = { turnId: session.activeTurnId, status: "inProgress" };
         session.turnStartPending = true;
         try {
-          let prompt = message;
+          let prompt = command ? command.text : message;
           if (body.browserTabIds !== undefined) {
             const ids = body.browserTabIds;
             if (!Array.isArray(ids) || ids.length < 1 || ids.length > 3 ||
@@ -2665,7 +2757,7 @@ export const createDrawsyBridge = (
               throw new BridgeRequestError(400, "browser_tabs_invalid", "Choose up to three browser tabs.");
             }
             try {
-              prompt = withBrowserTabContext(message, await browserTabs.snapshots(session, ids));
+              prompt = withBrowserTabContext(prompt, await browserTabs.snapshots(session, ids));
             } catch (error) {
               throw new BridgeRequestError(
                 409,
@@ -2678,7 +2770,9 @@ export const createDrawsyBridge = (
             prompt,
             {
               skills: parsePromptTags(body.skills, "skills"),
-              plugins: parsePromptTags(body.plugins, "plugins")
+              plugins: parsePromptTags(body.plugins, "plugins"),
+              ...(command ? { command: command.name } : {}),
+              ...(files.length ? { files } : {})
             },
             contexts,
             connectorTurn?.sources || [],
@@ -2803,7 +2897,8 @@ export const createDrawsyBridge = (
           "modelProvider",
           "effort",
           "accessMode",
-          "internetEnabled"
+          "internetEnabled",
+          "option"
         ]);
         if (Object.keys(body).some((key) => !allowedKeys.has(key))) {
           json(response, 400, {
@@ -2823,7 +2918,9 @@ export const createDrawsyBridge = (
             body.accessMode !== "workspace" &&
             body.accessMode !== "readOnly") ||
           (body.internetEnabled !== undefined &&
-            typeof body.internetEnabled !== "boolean")
+            typeof body.internetEnabled !== "boolean") ||
+          (body.option !== undefined &&
+            (!isRecord(body.option) || typeof body.option.id !== "string" || typeof body.option.value !== "string"))
         ) {
           json(response, 400, {
             error: {
@@ -3006,11 +3103,16 @@ export const createDrawsyBridge = (
     server,
     listen: () =>
       new Promise<void>((resolve, reject) => {
-        server.once("error", reject);
-        server.listen(port, host, () => {
-          server.off("error", reject);
+        const onError = (error: Error) => {
+          server.off("listening", onListening);
+          reject(error);
+        };
+        const onListening = () => {
+          server.off("error", onError);
           resolve();
-        });
+        };
+        server.once("error", onError);
+        server.listen(port, host, onListening);
       }),
     close: () =>
       new Promise<void>((resolve, reject) => {
@@ -3018,6 +3120,7 @@ export const createDrawsyBridge = (
         wordPredictor.close();
         clearInterval(cleanup);
         for (const session of [...sessions.values()]) closeSession(session);
+        if (!server.listening) return resolve();
         server.close((error) => (error ? reject(error) : resolve()));
       }),
     address: bridgeUrl,

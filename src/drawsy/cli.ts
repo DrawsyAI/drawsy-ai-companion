@@ -13,6 +13,7 @@ import { createDrawsyBridge } from "./bridge.js";
 import { readLocalEngineStatus } from "./engine-status.js";
 import { enableAutostart, disableAutostart, autostartEnabled } from "./cli-autostart.js";
 import { printDashboard, printHelp, startDrawsyIndicator } from "./cli-ui.js";
+import { notifyCliReady } from "./cli-ipc.js";
 
 const directory = path.join(homedir(), ".drawsy-companion");
 const lockDirectory = path.join(directory, "runtime.lock");
@@ -43,10 +44,17 @@ const readRuntime = async (): Promise<Runtime | null> => {
 const control = async (operation: "status" | "stop") => {
   const record = await readRuntime();
   if (!record || !alive(record.pid)) return null;
-  const response = await fetch(`http://127.0.0.1:${record.port}/${operation}`, {
-    method: "POST", headers: { authorization: `Bearer ${record.token}` },
-    signal: AbortSignal.timeout(3000),
-  });
+  let response: Response;
+  try {
+    response = await fetch(`http://127.0.0.1:${record.port}/${operation}`, {
+      method: "POST", headers: { authorization: `Bearer ${record.token}` },
+      signal: AbortSignal.timeout(3000),
+    });
+  } catch (error) {
+    const failure = error as Error & { cause?: NodeJS.ErrnoException };
+    if (operation === "status" && (failure.name === "TimeoutError" || ["ECONNREFUSED", "ECONNRESET", "UND_ERR_SOCKET"].includes(failure.cause?.code ?? ""))) return null;
+    throw error;
+  }
   if (!response.ok) throw new Error("Could not authenticate the running CLI. No process was stopped.");
   const result = await response.json() as { service: string; version: string; pid: number };
   if (result.service !== "drawsy-companion-cli" || result.pid !== record.pid) throw new Error("Unexpected background process. No process was stopped.");
@@ -102,9 +110,9 @@ const acquire = async () => {
     // cannot reach this cleanup concurrently.
     const record = await readRuntime();
     if (record && alive(record.pid)) throw new Error("Companion CLI is already running. Use drawsy-companion status.");
-    const info = await stat(lockDirectory);
-    if (!record && Date.now() - info.mtimeMs < 30_000) throw new Error("Companion is starting. Try again shortly.");
-    await rm(lockDirectory, { recursive: true });
+    const info = await stat(lockDirectory).catch(() => null);
+    if (!record && info && Date.now() - info.mtimeMs < 30_000) throw new Error("Companion is starting. Try again shortly.");
+    await rm(lockDirectory, { recursive: true, force: true });
     await mkdir(lockDirectory, { mode: 0o700 });
   }
 };
@@ -157,16 +165,16 @@ const serve = async (backgroundLog: boolean) => {
     await writeFile(recordPath, JSON.stringify({ pid: process.pid, port: address.port, token, version: manifest.version }), { mode: 0o600 });
     process.once("SIGINT", () => { void shutdown(); });
     process.once("SIGTERM", () => { void shutdown(); });
-    await printDashboard({
+    await notifyCliReady();
+    if (backgroundLog) console.log(`Local bridge ready at ${bridge.address}.`);
+    else await printDashboard({
       version: manifest.version,
       companion: "running",
       companionVersion: manifest.version,
       engines: readLocalEngineStatus(),
-      includeLinks: !backgroundLog,
-      hint: backgroundLog ? `Local bridge ready at ${bridge.address}.` : "Press Ctrl+C to stop.",
+      includeLinks: true,
+      hint: "Press Ctrl+C to stop.",
     });
-    process.send?.({ ready: true });
-    process.disconnect?.();
   } catch (error) {
     // close also clears the bridge's timer when listen failed. Preserve the
     // original startup failure (including an occupied port) during cleanup.
@@ -189,14 +197,15 @@ const start = async () => {
   const indicator = startDrawsyIndicator("Starting local Companion");
   try {
     await new Promise<void>((resolve, reject) => {
-      const child = spawn(process.execPath, [entry, "serve"], {
+      const child = spawn(process.execPath, [entry, "serve", "--background-log"], {
         detached: true, windowsHide: true, cwd: homedir(),
         stdio: ["ignore", output.fd, output.fd, "ipc"],
       });
       const timer = setTimeout(() => {
-        child.disconnect(); child.unref();
+        if (child.connected) child.disconnect();
+        child.unref();
         reject(new Error("Startup is taking longer than expected. Check drawsy-companion status and logs."));
-      }, 15_000);
+      }, 30_000);
       child.once("error", (error) => { clearTimeout(timer); reject(error); });
       child.once("exit", (code) => { clearTimeout(timer); reject(new Error(`Companion exited (${code}). Run drawsy-companion logs.`)); });
       child.once("message", () => {

@@ -1,25 +1,20 @@
 # npm publishing
 
-## How updates reach users
+## Release flow
 
-```text
-Code change + version bump on main
-              ↓
-Run “Publish Companion CLI to npm” in GitHub Actions
-              ↓
-GitHub builds and publishes that version to npm
-              ↓
-Users install it or choose when to update with npm
-```
+1. Merge the code change and version bump into `main`.
+2. Run **Publish Companion CLI to npm** from the latest `main` commit.
+3. GitHub builds and tests the runtime, packages the CLI, and smoke-tests the tarball.
+4. GitHub publishes that exact tarball to npm with provenance.
 
-Node runs the CLI. npm installs and updates it. Windows Task Scheduler, macOS launchd, or Linux systemd starts it at sign-in when the user enables that option. The coding harnesses stay installed and signed in as before. Desktop releases do not publish npm versions; the optional GitHub CLI download is a separate workflow.
+npm, npx, and Bun use the same `@drawsy/companion` package. Node.js 22 or later runs the CLI. Windows Task Scheduler, macOS launchd, or Linux systemd starts it at sign-in when enabled. Users choose when to update.
 
-The Companion CLI is published from `.github/workflows/npm-publish.yml`. The workflow accepts two authentication methods:
+The workflow is `.github/workflows/npm-publish.yml`. It runs only by manual dispatch and accepts two authentication methods:
 
-- `trusted` (default) publishes the built tarball through npm trusted publishing with GitHub OIDC and provenance.
-- `bootstrap` uploads the same tarball to npm's staging area using the temporary `NPM_BOOTSTRAP_TOKEN` secret. A maintainer must review and approve the staged version on npmjs.com before it becomes public.
+- `trusted`, the default, publishes through npm trusted publishing with GitHub OIDC and provenance.
+- `bootstrap` stages the same tarball using the temporary `NPM_BOOTSTRAP_TOKEN` secret. A maintainer approves the stage on npmjs.com before it becomes public.
 
-Both paths require dispatching from the latest `main` commit. The workflow checks the selected commit and any existing `cli-v<version>` tag before building. It builds and packages the CLI but does not run tests.
+Both methods require the latest `main` commit. The workflow checks any existing `cli-v<version>` tag against that commit. It runs `pnpm run check`, creates the package with `scripts/package-cli.mjs`, and tests the artifact with `scripts/smoke-cli.mjs` before publication. The package excludes Electron and has no install hooks.
 
 ## First publication
 

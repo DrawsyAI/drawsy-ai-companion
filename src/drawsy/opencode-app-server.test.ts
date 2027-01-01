@@ -18,6 +18,62 @@ import {
   OpenCodeAppServer
 } from "./opencode-app-server.js";
 
+test("OpenCode controls and metadata use clean names while preserving native model routing", async () => {
+  const names = ["Kimi K2.5 (free)", "Free · Big Pickle", "MiniMax M2.5 Free", "Freeman", "Paid model", "", "(free)"];
+  const expectedNames = ["Kimi K2.5", "Big Pickle", "MiniMax M2.5", "Freeman", "Paid model", "model-5", "model-6"];
+  const modelRequests: unknown[] = [];
+  const server = Object.assign(Object.create(OpenCodeAppServer.prototype), {
+    openCodeSessionId: "local-session",
+    apiKeyProviderIds: new Set(),
+    apiKeyConnections: new Map(),
+    providerNames: new Map(),
+    request: async (requestPath: string, init: RequestInit = {}) => {
+      if (requestPath === "/api/model") {
+        return { data: names.map((name, index) => ({
+          id: `model-${index}-free`,
+          providerID: "opencode",
+          name,
+          status: "active",
+          enabled: true,
+          capabilities: { tools: true, input: [] },
+          cost: [0, 0],
+          variants: []
+        })) };
+      }
+      if (requestPath === "/api/provider") return { data: [{ id: "opencode", name: "OpenCode" }] };
+      if (requestPath === "/api/model/default") return { data: { id: "model-0-free", providerID: "opencode" } };
+      if (requestPath === "/api/session/local-session/model") {
+        modelRequests.push(JSON.parse(String(init.body)));
+      }
+      return { data: [] };
+    }
+  }) as OpenCodeAppServer;
+
+  const controls = await server.getControls();
+  for (const [index, displayName] of expectedNames.entries()) {
+    const modelId = `model-${index}-free`;
+    assert.deepEqual(controls.models.find((model) => model.model === modelId), {
+      id: `opencode:${modelId}`,
+      model: modelId,
+      providerId: "opencode",
+      displayName,
+      description: "OpenCode",
+      efforts: [],
+      defaultEffort: "default",
+      isDefault: index === 0
+    });
+    const settings = await server.updateSettings({ model: modelId, modelProvider: "opencode" });
+    assert.deepEqual(settings.agent, {
+      model: modelId,
+      modelDisplayName: displayName,
+      modelProvider: "opencode",
+      reasoningEffort: null,
+      serviceTier: "free"
+    });
+    assert.deepEqual(modelRequests[index], { model: { id: modelId, providerID: "opencode" } });
+  }
+});
+
 test("OpenCode keeps permission decisions with its native profile", () => {
   assert.deepEqual(createOpenCodePermissionRules("workspace"), [
     { action: "*", resource: "*", effect: "allow" }
@@ -477,7 +533,8 @@ test("OpenCode exposes the complete bundled Drawsy skill set", async () => {
 test("OpenCode MCP controls list the native profile's complete server set", () => {
   assert.deepEqual(
     openCodeMcpServerOptions({
-      drawsy: { status: "connected", tools: { read_current_canvas: {}, browser_control: {} } },
+      drawsy: { status: "needs_auth", tools: {} },
+      drawsy_canvas: { status: "connected", tools: { read_current_canvas: {}, browser_control: {} } },
       documents: {
         status: "connected",
         tools: { search: {}, read: {} }
@@ -489,6 +546,7 @@ test("OpenCode MCP controls list the native profile's complete server set", () =
       { name: "drawsy", toolCount: 2, authStatus: "connected" },
       { name: "browser", toolCount: 1, authStatus: "connected" },
       { name: "documents", toolCount: 2, authStatus: "connected" },
+      { name: "drawsy (hosted)", toolCount: 0, authStatus: "needs_auth" },
       { name: "other", toolCount: 1, authStatus: "connected" }
     ]
   );
@@ -974,4 +1032,30 @@ test("OpenCode restores V2 creation times and preserves legacy order when timest
   assert.deepEqual((await server.getConversationMessages()).map((item: { id: string }) => item.id), ["prompt", "reply"]);
   entries = entries.map(({ createdAt, ...entry }) => ({ ...entry, createdAt: "" }));
   assert.deepEqual((await server.getConversationMessages()).map((item: { id: string }) => item.id), ["reply", "prompt"]);
+});
+
+test("OpenCode resume restores the saved model's image capability and reasoning selection", async () => {
+  const defaultModel = { modelId: "text", providerId: "provider", displayName: "Text", efforts: [], supportsImageInput: false, isFree: false };
+  const savedModel = { modelId: "vision", providerId: "provider", displayName: "Vision", efforts: [{ id: "low" }, { id: "high" }], supportsImageInput: true, isFree: false };
+  const server = Object.assign(Object.create(OpenCodeAppServer.prototype), {
+    resumeOpenCodeSessionId: "saved", currentModel: defaultModel,
+    request: async () => ({ data: { id: "saved", model: { id: "vision", providerID: "provider", variant: "high" } } }),
+    availableModels: async () => [defaultModel, savedModel]
+  });
+  assert.equal(await server.restoreOpenCodeSession(), true);
+  assert.equal(server.currentModel, savedModel);
+  assert.equal(server.currentModel.supportsImageInput, true);
+  assert.deepEqual(server.metadata, {
+    model: "vision", modelDisplayName: "Vision", modelProvider: "provider", reasoningEffort: "high", serviceTier: null
+  });
+});
+
+test("OpenCode resume reports an unavailable saved model without creating a replacement conversation", async () => {
+  const server = Object.assign(Object.create(OpenCodeAppServer.prototype), {
+    resumeOpenCodeSessionId: "saved", openCodeSessionId: null,
+    request: async () => ({ data: { id: "saved", model: { id: "missing", providerID: "provider" } } }),
+    availableModels: async () => []
+  });
+  await assert.rejects(server.restoreOpenCodeSession(), /saved OpenCode model is not available/);
+  assert.equal(server.openCodeSessionId, null);
 });

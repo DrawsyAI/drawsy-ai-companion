@@ -582,6 +582,40 @@ const freePort = () =>
     });
   });
 
+test("desktop discovery leaves health responsive and recovers after a failed scan", { timeout: 10000 }, async () => {
+  const origin = "http://localhost:3001";
+  let start!: () => void;
+  let release!: () => void;
+  let attempts = 0;
+  const started = new Promise<void>(resolve => { start = resolve; });
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  const bridge = createDrawsyBridge({
+    port: await freePort(), allowedOrigins: [origin],
+    readEngines: async () => {
+      if (attempts++ > 0) return [];
+      start();
+      await blocked;
+      throw new Error("discovery failed");
+    }
+  });
+  await bridge.listen();
+  try {
+    const engines = () => fetch(bridge.address + "/v1/engines", { headers: { origin } });
+    const pending = engines();
+    await started;
+    const health = await fetch(bridge.address + "/health", { signal: AbortSignal.timeout(3000) });
+    assert.equal(health.status, 200);
+    release();
+    assert.equal((await pending).status, 500);
+    const next = await engines();
+    assert.equal(next.status, 200);
+    assert.deepEqual((await next.json() as { engines: unknown[] }).engines, []);
+  } finally {
+    release();
+    await bridge.close();
+  }
+});
+
 test("bridge uses an application-provided folder picker", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "drawsy-folder-picker-test-"));
   const selectedFolder = path.join(root, "workspace");
@@ -752,6 +786,7 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
       ] }] } } });
     }
   }
+  if (message.method === "collaborationMode/list") send({ id: message.id, result: { data: [{ name: "Plan", mode: "plan" }, { name: "Default", mode: "default" }] } });
   if (message.method === "model/list") send({ id: message.id, result: { data: [
     { id: "gpt-test", model: "gpt-test", displayName: "GPT Test", description: "Current model", hidden: false, supportedReasoningEfforts: [{ reasoningEffort: "medium", description: "Balanced" }], defaultReasoningEffort: "medium", isDefault: true },
     { id: "gpt-next", model: "gpt-next", displayName: "GPT Next", description: "Next model", hidden: false, supportedReasoningEfforts: [{ reasoningEffort: "high", description: "Deeper" }], defaultReasoningEffort: "high", isDefault: false }
@@ -858,7 +893,11 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
       return originalSetInterval(callback, delay);
     }
   );
-  const bridge = createDrawsyBridge({ port, allowedOrigins: [origin] });
+  const connections: string[][] = [];
+  const bridge = createDrawsyBridge({
+    port, allowedOrigins: [origin],
+    onConnectedEngines: engines => connections.push(engines)
+  });
 
   try {
     assert.equal(detectCodexBinary()?.version, "0.162.1");
@@ -1148,6 +1187,9 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
     });
     assert.equal(conflictingResume.status, 409);
 
+    const unauthenticated = await fetch(`${bridge.address}/v1/sessions/${session.id}/events`, { headers: { origin } });
+    assert.equal(unauthenticated.status, 401);
+    assert.deepEqual(connections, [], "discovery and session creation are not active subscribers");
     const eventsResponse = await fetch(
       `${bridge.address}/v1/sessions/${session.id}/events`,
       {
@@ -1155,6 +1197,7 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
       }
     );
     assert.equal(eventsResponse.status, 200);
+    assert.deepEqual(connections, [["codex"]]);
     const reader = eventsResponse.body!.getReader();
     const firstEvent = await reader.read();
     const ready = JSON.parse(new TextDecoder().decode(firstEvent.value));
@@ -1662,6 +1705,7 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
     const cleanupResponse = await cleanupRequest;
     assert.equal(cleanupResponse.status, 200);
     const submitDiagram = async (diagramRequest: Record<string, unknown>) => {
+      let toolReturned = false;
       const requestPromise = fetch(
         `${bridge.address}/internal/sessions/${session.id}/canvas/diagram`,
         {
@@ -1670,8 +1714,11 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
           body: JSON.stringify(diagramRequest),
         }
       );
+      void requestPromise.then(() => { toolReturned = true; });
       const event = await nextCanvasRequest("diagram", requestPromise);
       assert.deepEqual(event.data.diagramRequest, diagramRequest);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(toolReturned, false, "diagram success must wait for browser placement acknowledgement");
       const result = {
         outputKind: "editable-vector",
         diagramType: "flowchart",
@@ -1796,6 +1843,9 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
       /A selected folder is the working directory, not a filesystem boundary/
     );
     assert.match(thread.params.developerInstructions, /DRAW\.md/);
+    assert.match(thread.params.developerInstructions, /When a turn enables Fast Mode, follow this workflow instead/);
+    assert.match(thread.params.developerInstructions, /final placement confirmation/);
+    assert.match(thread.params.developerInstructions, /following Simple\/Draw and visual-review guidance applies only when Fast Mode is off/);
     assert.match(
       thread.params.developerInstructions,
       /relationship-rich diagram/
@@ -2359,7 +2409,23 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
       (item: { text?: string }) => item.text?.includes("control_canvas")
     ));
 
+    const subscribe = () => fetch(`${bridge.address}/v1/sessions/${session.id}/events`, {
+      headers: { origin, authorization: `Bearer ${session.token}` }
+    });
+    const otherTab = await subscribe();
+    assert.equal(otherTab.status, 200);
     await reader.cancel();
+    assert.deepEqual(connections, [["codex"]], "another subscriber is still connected");
+    await otherTab.body!.cancel();
+    // Client cancellation resolves before the server observes the socket close.
+    const deadline = Date.now() + 3000;
+    while (connections.length < 2 && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.deepEqual(connections, [["codex"], []], "last subscriber left without deleting the session");
+    const reconnected = await subscribe();
+    assert.equal(reconnected.status, 200);
+    assert.deepEqual(connections, [["codex"], [], ["codex"]]);
     const closeResponse = await fetch(
       `${bridge.address}/v1/sessions/${session.id}`,
       {
@@ -2368,6 +2434,8 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
       }
     );
     assert.equal(closeResponse.status, 204);
+    assert.deepEqual(connections, [["codex"], [], ["codex"], []], "session shutdown clears the desktop status");
+    await reconnected.body!.cancel();
 
     const idleSessionResponse = await fetch(`${bridge.address}/v1/sessions`, {
       method: "POST",

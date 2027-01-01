@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -14,7 +14,7 @@ test("DeepSeek Harness launches the native SDK profile with an additive patch", 
   });
   assert.match(overlay, /- insert:/);
   assert.match(overlay, /name: '@deepseek-ai\/dsh-mcp-client'/);
-  assert.match(overlay, /serverName: drawsy/);
+  assert.match(overlay, /serverName: drawsy_canvas\n/);
   assert.match(overlay, /startupTimeoutMs: 30000/);
   assert.match(overlay, /failOnStartupError: true/);
   assert.match(overlay, /DRAWSY_SESSION_SECRET: "secret"/);
@@ -110,6 +110,7 @@ test("DeepSeek ordinary prompt waits for native idle and accepts a second turn",
     session: { id: "s", nativeSessionId: "native-s", surfaceKind: "canvas", surfaceName: "Canvas", workspaceMode: "private", previewPort: null },
     rpc: fakeRpc, closed: false, turnActive: false, turnEnd: null, history: [],
     markerPath: path.join(root, "session-created"),
+    historyPath: path.join(root, "messages.json"), historyWrites: Promise.resolve(),
     emit: (event: { type: string; data: Record<string, unknown> }) => events.push(event)
   }) as DeepSeekAppServer;
   try {
@@ -195,6 +196,7 @@ for await (const line of readline.createInterface({input:process.stdin})) {
   };
   const server = Object.assign(Object.create(DeepSeekAppServer.prototype), {
     folderPath: root, markerPath: path.join(root, "session-created"),
+    historyPath: path.join(root, "messages.json"), history: [], historyWrites: Promise.resolve(),
     pendingQuestions: new Map(),
     session: { id: "test", secret: "test", bridgeUrl: "http://127.0.0.1:1", runtimePath: root,
       nativeSessionId: "native-session", deepseekBinary: binary, surfaceKind: "canvas", workspaceMode: "private", isolateProcessGroup: false },
@@ -254,4 +256,42 @@ test("DeepSeek native child notifications stay scoped to the conversation tree",
     { type: "subagent.updated", data: { id: "nested", status: "interrupted" } },
     { type: "subagent.updated", data: { id: "child", status: "completed", detail: "Research complete.", output: "Research complete." } }
   ]);
+});
+
+test("DeepSeek restores locally saved messages after recreating a conversation runtime", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "drawsy-deepseek-history-"));
+  const historyPath = path.join(root, "messages.json");
+  const messages = [
+    { id: "user", role: "user", text: "Draw a tree" },
+    { id: "assistant", role: "assistant", text: "Tree added" }
+  ];
+  try {
+    const first = Object.assign(Object.create(DeepSeekAppServer.prototype), { historyPath, history: messages, historyWrites: Promise.resolve() });
+    await first.persistHistory();
+    const restored = Object.assign(Object.create(DeepSeekAppServer.prototype), { historyPath, history: [], historyWrites: Promise.resolve() });
+    await restored.restoreHistory();
+    assert.deepEqual(await restored.getConversationMessages(), messages);
+    if (process.platform !== "win32") assert.equal((await stat(historyPath)).mode & 0o777, 0o600);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("DeepSeek saves final assistant messages before a history read completes", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "drawsy-deepseek-final-"));
+  const historyPath = path.join(root, "messages.json");
+  try {
+    const server = Object.assign(Object.create(DeepSeekAppServer.prototype), {
+      historyPath, historyWrites: Promise.resolve(), history: [], session: { nativeSessionId: "saved" },
+      assistantId: "reply", assistantText: "", emit: () => {}, turnActive: false
+    });
+    server.handleNotification("session.event", { sessionId: "saved", event: {
+      type: "assistant/message", data: { message: { role: "assistant", content: [{ type: "text", text: "Reply" }] } }
+    } });
+    const messages = await server.getConversationMessages();
+    assert.deepEqual(messages, [{ id: "reply", role: "assistant", text: "Reply" }]);
+    assert.deepEqual(JSON.parse(await readFile(historyPath, "utf8")), messages);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

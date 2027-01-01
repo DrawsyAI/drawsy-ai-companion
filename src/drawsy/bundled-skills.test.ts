@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 import {
   autoLoadedBundledSkills,
   codexSkillInputs,
+  getDeveloperInstructions,
+  loadBundledFastDiagramSkill,
   loadBundledSkillPrompt,
   loadBundledSkill,
   loadBundledSkills
@@ -115,6 +117,30 @@ test("the beautify skill does not auto-load in Fast Mode, off-canvas, or twice",
     await autoLoadedBundledSkills("canvas", "draw", [beautify]),
     []
   );
+});
+
+test("Fast canvas and presentation instructions finish on browser placement without visual review", async () => {
+  const skill = await loadBundledFastDiagramSkill();
+  assert.match(skill, /tool waits for browser insertion/);
+  assert.match(skill, /stream one fenced `mermaid` block as assistant text/);
+  assert.match(skill, /draws it directly on the canvas while you write/);
+  assert.match(skill, /final placement confirmation/);
+  assert.match(skill, /Do not reread the canvas, inspect layout, capture an image, review design, polish or replace/);
+  assert.doesNotMatch(skill, /then verify the result once|one focused replacement|Then check the corrected result/);
+  for (const surface of ["canvas", "presentation"] as const) {
+    const instructions = getDeveloperInstructions(surface, null, "private", "fast");
+    assert.match(instructions, /successful result with nonempty elementIds, positive elementCount and bounds is the final placement confirmation/);
+    assert.match(instructions, /acknowledge it briefly and stop/);
+    assert.match(instructions, /Only retry an actionable conversion or insertion failure/);
+    assert.doesNotMatch(instructions, /do one final rendered capture review|after each visual pass|one relevant check of the inserted diagram/);
+    const simple = getDeveloperInstructions(surface, null, "private", "draw");
+    assert.match(simple, /after each visual pass/);
+    assert.match(simple, /one final rendered capture review/);
+    const startup = getDeveloperInstructions(surface, null, "private");
+    assert.match(startup, /When a turn enables Fast Mode, follow this workflow instead/);
+    assert.match(startup, /final placement confirmation/);
+    assert.match(startup, /following Simple\/Draw and visual-review guidance applies only when Fast Mode is off/);
+  }
 });
 
 test("Codex receives every bundled skill as inline text with a usable folder", async () => {

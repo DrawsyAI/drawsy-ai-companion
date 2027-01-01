@@ -127,3 +127,18 @@ test("OMP keeps its native session and model preference separate from Pi", async
   assert.equal(restored.omp.model, "claude-sonnet-4");
   assert.equal(restored.pi.model, null);
 });
+
+test("generated diagram message identities persist privately across a store restart", async (t) => {
+  const stateDirectory=await mkdtemp(path.join(os.tmpdir(),"drawsy-diagram-history-"));
+  t.after(()=>rm(stateDirectory,{recursive:true,force:true}));
+  const store=new LocalConversationStore({stateDirectory});
+  const conversation=await store.upsert({id:"diagram-chat",scope:"canvas",canvasId:"canvas",canvasName:"Canvas",engine:"claude",title:"Diagram",createdAt:1,updatedAt:1,messageCount:1,workspacePath:"/tmp"});
+  await store.rememberFastDiagramMessage(conversation.id,"native-source");
+  const restored=new LocalConversationStore({stateDirectory});
+  const messages=[{id:"native-source",role:"assistant",text:"```mermaid\nflowchart TD\nA --> B\n```"},{id:"simple-code",role:"assistant",text:"```mermaid\nflowchart TD\nX --> Y\n```"}];
+  const visible=await restored.visibleMessages(conversation.id,messages);
+  assert.equal(visible[0]?.text,"Generated a canvas diagram.");
+  assert.equal(visible[1]?.text,messages[1]?.text);
+  assert.equal("fastDiagramMessages" in (await restored.get(conversation.id))!,false);
+  assert.ok((await readFile(restored.statePath,"utf8")).includes("native-source"));
+});

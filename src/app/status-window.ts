@@ -1,75 +1,114 @@
+import type { AgentEngine } from "../drawsy/protocol.js";
 import type { LocalEngineStatus } from "../drawsy/engine-status.js";
 
 export const DRAWSY_URL = "https://drawsyai.com";
 
-export const windowsStatus = (engines: LocalEngineStatus[], running: boolean) => [
-  { id: "companion", text: running ? "Companion running" : "Companion starting", available: running },
-  ...engines.map((engine) => ({
-    id: engine.id,
-    text: engine.installed ? `${engine.name} available${engine.version ? ` · v${engine.version}` : ""}` : `${engine.name} not found`,
-    available: engine.installed
-  }))
-];
+const agents = {
+  codex: ["Codex", "Codex CLI", "https://learn.chatgpt.com/docs/codex/cli"],
+  opencode: ["OpenCode", "OpenCode", "https://opencode.ai/docs/#install"],
+  claude: ["Claude Code", "Claude Code (ACP)", "https://github.com/agentclientprotocol/claude-agent-acp"],
+  antigravity: ["Antigravity", "Antigravity CLI", "https://antigravity.google/docs/cli/acp/"],
+  deepseek: ["DeepSeek", "DeepSeek Harness", "https://www.deepseek.com/harness/en/"],
+  omp: ["Oh My Pi", "Oh My Pi", "https://github.com/can1357/oh-my-pi"],
+  pi: ["Pi", "Pi", "https://docs.pi.dev/latest/quickstart"]
+} as const satisfies Record<AgentEngine, readonly [string, string, string]>;
 
-const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (character) =>
-  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]!
-);
+export const agentIds = Object.keys(agents) as AgentEngine[];
+export const guideFor = (id: unknown) => {
+  const key = agentIds.find(agent => agent === id);
+  return key && agents[key][2];
+};
 
-export const createWindowsStatusPage = (version: string, illustration: string) => `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-  <title>DrawsyAI Companion</title>
-  <style>
-    :root { color-scheme: light dark; font-family: "Segoe UI", sans-serif;
-      --paper: #fbfafc; --ink: #2b2930; --quiet: #77747d; --rule: #e4e2e8;
-      --purple: #685ed8; --green: #397b49; --button-text: #fff;
-      --illustration-ink: var(--ink); --illustration-rule: var(--rule);
-      --illustration-muted: var(--quiet); --illustration-purple: var(--purple);
-      --illustration-blue: #3e73b7; --illustration-green: var(--green); }
-    @media (prefers-color-scheme: dark) { :root {
-      --paper: #18181b; --ink: #f1f0f3; --quiet: #aaa7b1; --rule: #34343a;
-      --purple: #b1a8ff; --green: #8fcca0; --button-text: #211b46; --illustration-blue: #85b3e0; } }
-    * { box-sizing: border-box; }
-    body { margin: 0; min-height: 100vh; background: var(--paper); color: var(--ink); display: flex; flex-direction: column; }
-    main { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 30px 32px 24px; text-align: center; }
-    .drawing { width: min(100%, 290px); margin: 0 0 22px; }
-    .drawing svg { display: block; width: 100%; height: auto; }
-    h1 { font-size: 27px; font-weight: 600; letter-spacing: -.7px; margin: 0 0 12px; }
-    .description { color: var(--quiet); font-size: 14px; line-height: 1.6; max-width: 290px; margin: 0 0 24px; }
-    .open { display: inline-block; padding: 13px 30px; border-radius: 7px; background: var(--purple); color: var(--button-text); font-size: 14px; font-weight: 600; text-decoration: none; }
-    .open:hover { filter: brightness(.96); }
-    .open:focus-visible { outline: 2px solid var(--purple); outline-offset: 4px; }
-    .caption { color: var(--quiet); font-size: 12px; margin: 10px 0 28px; }
-    .runtime { width: 100%; border-top: 1px solid var(--rule); padding-top: 18px; display: flex; flex-wrap: wrap; justify-content: center; gap: 10px 18px; font-size: 12px; }
-    .status { display: inline-flex; align-items: center; gap: 7px; }
-    .status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--quiet); flex-shrink: 0; }
-    .status[data-available="true"]::before { background: var(--green); }
-    .status[data-available="false"] { color: var(--quiet); }
-    footer { padding: 14px 20px; display: flex; justify-content: space-between; gap: 16px; color: var(--quiet); font-size: 11px; }
-    @media (max-width: 400px) { main { padding: 24px 20px; } h1 { font-size: 24px; } footer { flex-wrap: wrap; } }
-  </style>
-</head>
-<body>
-  <main>
-    <div class="drawing">${illustration}</div>
-    <h1>Your canvas. Your computer.</h1>
-    <p class="description">Companion connects Drawsy to the tools on this computer.</p>
-    <a class="open" href="${DRAWSY_URL}">Open Drawsy</a>
-    <p class="caption" id="browser-caption" role="status">Opens in your browser</p>
-    <div class="runtime" aria-live="polite" aria-label="Local runtime status">
-      <span class="status" id="companion">Companion starting</span>
-      <span class="status" id="codex">Checking Codex</span>
-      <span class="status" id="opencode">Checking OpenCode</span>
-      <span class="status" id="pi">Checking Pi</span>
-      <span class="status" id="omp">Checking Oh My Pi</span>
-      <span class="status" id="deepseek">Checking DeepSeek</span>
-      <span class="status" id="antigravity">Checking Antigravity</span>
-      <span class="status" id="claude">Checking Claude ACP</span>
-    </div>
-  </main>
-  <footer><span>Stays running when you close this window.</span><span>v${escapeHtml(version)}</span></footer>
-</body>
-</html>`;
+export type Status = {
+  bridge: "starting" | "offline" | "running";
+  scan: "checking" | "complete" | "timeout" | "failed";
+  engines: LocalEngineStatus[];
+  connected: AgentEngine[];
+  hasConnected: boolean;
+  page: "home" | "agents" | "sparx" | "connecting" | "waiting";
+  error?: string;
+};
+
+export type StatusView = {
+  title: string;
+  description: string;
+  spinner?: string;
+  primary?: "open" | "agents" | "scan" | "restart" | "web";
+  footer?: "all" | "retry" | "back" | "browser" | "web" | "agents";
+  connected?: boolean;
+  error?: string;
+  agents?: { id: AgentEngine; name: string; installed: boolean; version?: string }[];
+};
+
+export function statusView(state: Status): StatusView {
+  const { bridge, scan, page, connected, engines } = state;
+  if (bridge === "offline") return {
+    title: "Companion is offline",
+    description: "Check whether another copy of Companion is running, then try again.",
+    primary: "restart", footer: "web"
+  };
+  if (page === "agents") {
+    const rows = agentIds.map(id => {
+      const engine = engines.find(item => item.id === id);
+      return { id, name: agents[id][1], installed: !!engine?.installed, version: engine?.version };
+    });
+    const any = rows.some(row => row.installed);
+    return {
+      title: any ? "Local agents" : "Choose one agent",
+      description: any ? "Choose a detected agent in your canvas." : "Follow its setup guide, sign in, then click **Check again**.",
+      agents: rows.sort((a, b) => Number(b.installed) - Number(a.installed)),
+      footer: "agents"
+    };
+  }
+  if (page === "sparx") return {
+    title: "Use Sparx online",
+    description: "In your canvas, click **Drawsy AI**. Open the agent menu at the top and choose **Sparx**.",
+    primary: "web", footer: "back"
+  };
+  if (connected.length) return {
+    title: "Connected to Drawsy AI",
+    description: connected.length === 1
+      ? `Your canvas is using **${agents[connected[0]!][0]}**. You can close this window.`
+      : `Connected agents: **${connected.map(id => agents[id][0]).join(", ")}**. You can close this window.`,
+    connected: true, footer: scan === "complete" ? "all" : undefined
+  };
+  if (page === "connecting") return {
+    title: "In your browser",
+    description: "Click **Drawsy AI** in your canvas. Choose a local agent and a folder if asked.",
+    spinner: "Connecting to Drawsy AI…", footer: "browser"
+  };
+  if (page === "waiting") return {
+    title: "Still waiting…",
+    description: "In your canvas, open **Drawsy AI** and check that a local agent is selected.",
+    primary: "open", footer: "back"
+  };
+  if (bridge === "starting" || scan === "checking") return {
+    title: "Welcome to Drawsy AI",
+    description: "Companion connects your canvas to AI tools on this computer.",
+    spinner: bridge === "starting" ? "Starting Companion…" : "Checking for local agents…"
+  };
+  if (scan !== "complete") return {
+    title: scan === "timeout" ? "Agent check timed out" : "Agent check failed",
+    description: "We couldn’t check your tools. They may still be installed.",
+    primary: "scan", footer: "web"
+  };
+  const found = engines.filter(engine => engine.installed).map(engine => agents[engine.id][0]);
+  if (!found.length) return {
+    title: "No local agents found",
+    description: "Set up an agent to work with your files, or use Sparx online without installing anything.",
+    primary: "agents", footer: "retry"
+  };
+  if (state.hasConnected) return {
+    title: "Disconnected",
+    description: "Companion is still running. Open **Drawsy AI** in your canvas to reconnect.",
+    primary: "open", footer: "all"
+  };
+  const summary = found.length === agentIds.length ? "All seven agents"
+    : found.length > 2 ? `${found.length} local agents`
+    : found.map(name => `**${name}**`).join(" and ");
+  return {
+    title: "Ready for Drawsy AI",
+    description: `${summary} detected. ${found.length === 1 ? "Open the AI panel in your canvas." : "Choose one in your canvas."}`,
+    primary: "open", footer: "all"
+  };
+}
