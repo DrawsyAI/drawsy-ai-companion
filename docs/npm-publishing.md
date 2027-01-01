@@ -6,6 +6,7 @@
 2. Run **Publish Companion CLI to npm** from the latest `main` commit.
 3. GitHub builds and tests the runtime, packages the CLI, and smoke-tests the tarball.
 4. GitHub publishes that exact tarball to npm with provenance.
+5. The workflow waits for the public npm archive, verifies its integrity, and creates a GitHub Release with installation links.
 
 npm, npx, and Bun use the same `@drawsy/companion` package. Node.js 22 or later runs the CLI. Windows Task Scheduler, macOS launchd, or Linux systemd starts it at sign-in when enabled. Users choose when to update.
 
@@ -15,6 +16,8 @@ The workflow is `.github/workflows/npm-publish.yml`. It runs only by manual disp
 - `bootstrap` stages the same tarball using the temporary `NPM_BOOTSTRAP_TOKEN` secret. A maintainer approves the stage on npmjs.com before it becomes public.
 
 Both methods require the latest `main` commit. The workflow checks any existing `cli-v<version>` tag against that commit. It runs `pnpm run check`, creates the package with `scripts/package-cli.mjs`, and tests the artifact with `scripts/smoke-cli.mjs` before publication. The package excludes Electron and has no install hooks.
+
+The GitHub Release uses `cli-v<version>` at the published source commit. Stable versions become the latest GitHub Release. The entry links to npm and provides npm, npx, and Bun commands, with no uploaded app or store assets. Pending bootstrap stages do not create a release entry.
 
 ## First publication
 

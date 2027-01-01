@@ -162,6 +162,39 @@ jobs:
           fi
           npm publish "${tarballs[0]}" --access public --provenance
 
+  github-release:
+    needs: [prepare-cli, publish-cli]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the published source
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Download the tested npm package
+        uses: actions/download-artifact@v4
+        with:
+          name: drawsy-companion-cli-${{ github.run_id }}
+          path: release/cli
+
+      - name: Verify public npm availability and create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PACKAGE_VERSION: ${{ needs.prepare-cli.outputs.version }}
+          RELEASE_SOURCE_SHA: ${{ github.sha }}
+          CLI_TARBALL: release/cli/drawsy-companion-${{ needs.prepare-cli.outputs.version }}.tgz
+        run: node scripts/github-release.mjs
+
   bootstrap-cli:
     if: github.event_name == 'workflow_dispatch' && inputs.auth_method == 'bootstrap'
     needs: prepare-cli

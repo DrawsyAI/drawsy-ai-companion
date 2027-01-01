@@ -41,6 +41,9 @@ jobs:
       - name: Run static checks and tests
         run: pnpm run check
 
+      - name: Test GitHub Release publication checks
+        run: node --test scripts/github-release.test.mjs
+
       - name: Set up Bun
         if: matrix.os == 'ubuntu-latest'
         uses: oven-sh/setup-bun@v2

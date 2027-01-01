@@ -156,7 +156,7 @@ node scripts/smoke-cli.mjs
 
 The tarball is written to `release/cli/`. It contains the CLI, bridge, MCP, and bundled skills. It has no install hooks or Electron dependency.
 
-After merging a version bump into `main`, run **Publish Companion CLI to npm** from the latest `main` commit. The workflow runs the checks and package smoke test, then publishes the tested tarball with provenance. npm, npx, and Bun use this same package.
+After merging a version bump into `main`, run **Publish Companion CLI to npm** from the latest `main` commit. The workflow runs the checks and package smoke test, then publishes the tested tarball with provenance. Once the npm archive is publicly downloadable, it creates a matching GitHub Release with npm installation links. npm, npx, and Bun use this same package.
 
 See the [release guide](.github/RELEASE_GUIDE.md) and [npm publishing setup](docs/npm-publishing.md).
 
