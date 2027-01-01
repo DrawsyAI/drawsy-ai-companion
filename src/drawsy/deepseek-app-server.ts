@@ -1,7 +1,7 @@
 import { DiagramSourceStream } from "./diagram-source-stream.js";
 import { extractUserPrompt } from "./conversation-history.js";
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
@@ -78,10 +78,13 @@ export class DeepSeekAppServer {
     questions: DrawsyAgentQuestion[];
   }>();
   private readonly markerPath: string;
+  private readonly historyPath: string;
+  private historyWrites = Promise.resolve();
   private readonly subagentSessions = new Set<string>();
 
   private constructor(private readonly folderPath: string, private readonly session: SessionConfig, private readonly emit: (event: BridgeEvent) => void) {
     this.markerPath = path.join(session.runtimePath, "session-created");
+    this.historyPath = path.join(session.runtimePath, "messages.json");
   }
 
   static async start(folderPath: string, session: SessionConfig, emit: (event: BridgeEvent) => void) {
@@ -119,6 +122,7 @@ export class DeepSeekAppServer {
       serviceTier: null
     };
     await mkdir(this.session.runtimePath, { recursive: true, mode: 0o700 });
+    await this.restoreHistory();
     const entry = resolveDrawsyMcpEntry(import.meta.url);
     const mcpProcess = drawsyMcpProcess(entry);
     const home = path.join(this.session.runtimePath, "mcp-home");
@@ -300,6 +304,9 @@ export class DeepSeekAppServer {
           const itemId = this.assistantId || randomUUID(); this.assistantText += content;
           this.emit({ type: "assistant.final", data: { itemId, text: content } });
           this.history.push({ id: itemId, role: "assistant", text: content }); this.assistantId = "";
+          void this.persistHistory().catch(() => {
+            this.emit({ type: "error", data: { code: "deepseek_history_write_failed", message: "DeepSeek messages could not be saved locally. Check available disk space before closing this chat." } });
+          });
         }
       } else if (kind === "tool/call") {
         const callId = text(data.callId) || randomUUID();
@@ -333,7 +340,40 @@ export class DeepSeekAppServer {
     }
   }
 
-  async getConversationMessages() { return [...this.history]; }
+  private async restoreHistory() {
+    await this.historyWrites;
+    let serialized: string;
+    try {
+      serialized = await readFile(this.historyPath, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw error;
+    }
+    let messages: unknown;
+    try { messages = JSON.parse(serialized); }
+    catch { throw new Error("The saved DeepSeek conversation is unreadable. Its local messages file was preserved."); }
+    if (!Array.isArray(messages) || !messages.every((message) =>
+      isRecord(message) && typeof message.id === "string" &&
+      (message.role === "user" || message.role === "assistant") && typeof message.text === "string"
+    )) throw new Error("The saved DeepSeek conversation is unreadable. Its local messages file was preserved.");
+    this.history = messages;
+  }
+
+  private persistHistory() {
+    const serialized = JSON.stringify(this.history);
+    const write = this.historyWrites.then(async () => {
+      const temporaryPath = `${this.historyPath}.${process.pid}.tmp`;
+      await writeFile(temporaryPath, serialized, { mode: 0o600 });
+      await rename(temporaryPath, this.historyPath);
+    });
+    this.historyWrites = write.catch(() => undefined);
+    return write;
+  }
+
+  async getConversationMessages() {
+    await this.historyWrites;
+    return [...this.history];
+  }
 
   async startTurn(message: string, tags: AgentTurnTags = { skills: [], plugins: [] }, contexts: AgentContextCapture[] = [], connectors: AgentConnectorSource[] = [], resources: AiResourceId[] = [], drawMode = false, _tabId?: string | null, _tabUrl?: string | null, generationMode: "fast" | "draw" = "draw") {
     if (this.startingTurn || this.turnActive || this.updatingSettings) throw new Error("A DeepSeek Harness turn or settings update is already running.");
@@ -381,8 +421,9 @@ export class DeepSeekAppServer {
     this.turnToken = randomUUID(); this.turnResultStatus = "completed"; this.turnResultError = undefined;
     const turnToken = this.turnToken;
     this.history.push({ id: randomUUID(), role: "user", text: extractUserPrompt(message) });
-    await writeFile(this.markerPath, this.session.nativeSessionId, { mode: 0o600 });
     try {
+      await this.persistHistory();
+      await writeFile(this.markerPath, this.session.nativeSessionId, { mode: 0o600 });
       this.turnEnd = (status, error) => {
           if (this.turnToken !== turnToken) return;
           this.turnToken = null;
@@ -485,6 +526,6 @@ export class DeepSeekAppServer {
     this.closed = true; this.turnEnd?.("interrupted"); this.turnEnd = null; this.turnToken = null;
     const rpc = this.rpc; this.rpc = null;
     this.pendingQuestions.clear();
-    return rpc?.close() || Promise.resolve();
+    return Promise.all([rpc?.close(), this.historyWrites]).then(() => undefined);
   }
 }

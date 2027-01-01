@@ -1033,3 +1033,29 @@ test("OpenCode restores V2 creation times and preserves legacy order when timest
   entries = entries.map(({ createdAt, ...entry }) => ({ ...entry, createdAt: "" }));
   assert.deepEqual((await server.getConversationMessages()).map((item: { id: string }) => item.id), ["reply", "prompt"]);
 });
+
+test("OpenCode resume restores the saved model's image capability and reasoning selection", async () => {
+  const defaultModel = { modelId: "text", providerId: "provider", displayName: "Text", efforts: [], supportsImageInput: false, isFree: false };
+  const savedModel = { modelId: "vision", providerId: "provider", displayName: "Vision", efforts: [{ id: "low" }, { id: "high" }], supportsImageInput: true, isFree: false };
+  const server = Object.assign(Object.create(OpenCodeAppServer.prototype), {
+    resumeOpenCodeSessionId: "saved", currentModel: defaultModel,
+    request: async () => ({ data: { id: "saved", model: { id: "vision", providerID: "provider", variant: "high" } } }),
+    availableModels: async () => [defaultModel, savedModel]
+  });
+  assert.equal(await server.restoreOpenCodeSession(), true);
+  assert.equal(server.currentModel, savedModel);
+  assert.equal(server.currentModel.supportsImageInput, true);
+  assert.deepEqual(server.metadata, {
+    model: "vision", modelDisplayName: "Vision", modelProvider: "provider", reasoningEffort: "high", serviceTier: null
+  });
+});
+
+test("OpenCode resume reports an unavailable saved model without creating a replacement conversation", async () => {
+  const server = Object.assign(Object.create(OpenCodeAppServer.prototype), {
+    resumeOpenCodeSessionId: "saved", openCodeSessionId: null,
+    request: async () => ({ data: { id: "saved", model: { id: "missing", providerID: "provider" } } }),
+    availableModels: async () => []
+  });
+  await assert.rejects(server.restoreOpenCodeSession(), /saved OpenCode model is not available/);
+  assert.equal(server.openCodeSessionId, null);
+});

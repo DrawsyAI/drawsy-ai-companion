@@ -13,6 +13,7 @@ import { createDrawsyBridge } from "./bridge.js";
 import { readLocalEngineStatus } from "./engine-status.js";
 import { enableAutostart, disableAutostart, autostartEnabled } from "./cli-autostart.js";
 import { printDashboard, printHelp, startDrawsyIndicator } from "./cli-ui.js";
+import { notifyCliReady } from "./cli-ipc.js";
 
 const directory = path.join(homedir(), ".drawsy-companion");
 const lockDirectory = path.join(directory, "runtime.lock");
@@ -21,11 +22,6 @@ const logPath = path.join(directory, "companion.log");
 const entry = fileURLToPath(import.meta.url);
 const manifest = JSON.parse(await readFile(new URL("../../package.json", import.meta.url), "utf8")) as { version: string };
 type Runtime = { pid: number; port: number; token: string; version: string };
-
-process.on("error", (err: NodeJS.ErrnoException) => {
-  if (err.code === "EPIPE" || err.code === "ERR_IPC_CHANNEL_CLOSED") return;
-  throw err;
-});
 
 const alive = (pid: number) => {
   try { process.kill(pid, 0); return true; }
@@ -48,25 +44,21 @@ const readRuntime = async (): Promise<Runtime | null> => {
 const control = async (operation: "status" | "stop") => {
   const record = await readRuntime();
   if (!record || !alive(record.pid)) return null;
+  let response: Response;
   try {
-    const response = await fetch(`http://127.0.0.1:${record.port}/${operation}`, {
+    response = await fetch(`http://127.0.0.1:${record.port}/${operation}`, {
       method: "POST", headers: { authorization: `Bearer ${record.token}` },
       signal: AbortSignal.timeout(3000),
     });
-    if (!response.ok) {
-      if (operation === "status") return null;
-      throw new Error("Could not authenticate the running CLI. No process was stopped.");
-    }
-    const result = await response.json() as { service: string; version: string; pid: number };
-    if (result.service !== "drawsy-companion-cli" || result.pid !== record.pid) {
-      if (operation === "status") return null;
-      throw new Error("Unexpected background process. No process was stopped.");
-    }
-    return result;
   } catch (error) {
-    if (operation === "status") return null;
+    const failure = error as Error & { cause?: NodeJS.ErrnoException };
+    if (operation === "status" && (failure.name === "TimeoutError" || ["ECONNREFUSED", "ECONNRESET", "UND_ERR_SOCKET"].includes(failure.cause?.code ?? ""))) return null;
     throw error;
   }
+  if (!response.ok) throw new Error("Could not authenticate the running CLI. No process was stopped.");
+  const result = await response.json() as { service: string; version: string; pid: number };
+  if (result.service !== "drawsy-companion-cli" || result.pid !== record.pid) throw new Error("Unexpected background process. No process was stopped.");
+  return result;
 };
 
 const bridgePresent = async () => {
@@ -173,34 +165,16 @@ const serve = async (backgroundLog: boolean) => {
     await writeFile(recordPath, JSON.stringify({ pid: process.pid, port: address.port, token, version: manifest.version }), { mode: 0o600 });
     process.once("SIGINT", () => { void shutdown(); });
     process.once("SIGTERM", () => { void shutdown(); });
-    await printDashboard({
+    await notifyCliReady();
+    if (backgroundLog) console.log(`Local bridge ready at ${bridge.address}.`);
+    else await printDashboard({
       version: manifest.version,
       companion: "running",
       companionVersion: manifest.version,
       engines: readLocalEngineStatus(),
-      includeLinks: !backgroundLog,
-      hint: backgroundLog ? `Local bridge ready at ${bridge.address}.` : "Press Ctrl+C to stop.",
+      includeLinks: true,
+      hint: "Press Ctrl+C to stop.",
     });
-    if (process.connected) {
-      try {
-        process.send?.({ ready: true }, (err) => {
-          if (err && (err as NodeJS.ErrnoException).code !== "EPIPE" && (err as NodeJS.ErrnoException).code !== "ERR_IPC_CHANNEL_CLOSED") {
-            // Broken IPC pipe is ignored if parent timed out or exited
-          }
-        });
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== "EPIPE" && (err as NodeJS.ErrnoException).code !== "ERR_IPC_CHANNEL_CLOSED") {
-          throw err;
-        }
-      }
-    }
-    try {
-      process.disconnect?.();
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "EPIPE" && (err as NodeJS.ErrnoException).code !== "ERR_IPC_CHANNEL_CLOSED") {
-        throw err;
-      }
-    }
   } catch (error) {
     // close also clears the bridge's timer when listen failed. Preserve the
     // original startup failure (including an occupied port) during cleanup.
@@ -228,7 +202,7 @@ const start = async () => {
         stdio: ["ignore", output.fd, output.fd, "ipc"],
       });
       const timer = setTimeout(() => {
-        try { child.disconnect(); } catch {}
+        if (child.connected) child.disconnect();
         child.unref();
         reject(new Error("Startup is taking longer than expected. Check drawsy-companion status and logs."));
       }, 30_000);

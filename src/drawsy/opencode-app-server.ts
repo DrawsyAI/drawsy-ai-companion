@@ -986,12 +986,12 @@ export class OpenCodeAppServer {
         "OpenCode has no active tool-capable model right now."
       );
     }
+    this.agentMetadata = this.metadataFromModel(this.currentModel);
     this.resumedNativeSession = await this.restoreOpenCodeSession();
     if (!this.resumedNativeSession) {
       await this.createOpenCodeSession();
     }
     await this.attachDrawsyMcp();
-    this.agentMetadata = this.metadataFromModel(this.currentModel);
     this.eventsAbort = new AbortController();
     void this.consumeEvents(this.eventsAbort.signal);
   }
@@ -1276,18 +1276,30 @@ export class OpenCodeAppServer {
 
   private async restoreOpenCodeSession() {
     if (!this.resumeOpenCodeSessionId) return false;
+    let response: JsonObject;
     try {
-      const response = await this.request<JsonObject>(
+      response = await this.request<JsonObject>(
         `/api/session/${encodeURIComponent(this.resumeOpenCodeSessionId)}`
       );
-      const session = toRecord(response.data);
-      const id = stringValue(session.id);
-      if (!id || id !== this.resumeOpenCodeSessionId) return false;
-      this.openCodeSessionId = id;
-      return true;
     } catch {
       return false;
     }
+    const session = toRecord(response.data);
+    const id = stringValue(session.id);
+    if (!id || id !== this.resumeOpenCodeSessionId) return false;
+    const savedModel = toRecord(session.model);
+    if (typeof savedModel.id === "string" && typeof savedModel.providerID === "string") {
+      const models = await this.availableModels();
+      const model = models.find((model) => model.modelId === savedModel.id && model.providerId === savedModel.providerID);
+      if (!model) throw new Error("The saved OpenCode model is not available. Restore its provider before reopening this chat.");
+      this.currentModel = model;
+      this.agentMetadata = {
+        ...this.metadataFromModel(model),
+        reasoningEffort: stringValue(savedModel.variant) || null
+      };
+    }
+    this.openCodeSessionId = id;
+    return true;
   }
 
   private async attachDrawsyMcp() {

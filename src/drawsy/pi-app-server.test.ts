@@ -578,10 +578,67 @@ for (const scenario of [
       assert.match(error.message, scenario.expected);
       assert.ok(!error.message.includes("private credential data"));
       assert.equal(await readyResult, error);
-      assert.equal(await protocolResult, ready ? undefined : error);
+      assert.equal(await protocolResult, ready || scenario.engine === "pi" ? undefined : error);
     } finally {
       await rpc.stop();
       await rm(root, { recursive: true, force: true });
     }
   });
 }
+
+test("Pi protocol readiness is complete before a process launch failure", { timeout: 1_000 }, async () => {
+  const rpc = new PiRpcProcess("pi", () => {}, () => {}, () => {}, () => false, () => {});
+  await rpc.protocolReady;
+  const failure = assert.rejects(rpc.ready, /launch failed/);
+  (rpc as unknown as { fail(error: Error): void }).fail(new Error("launch failed"));
+  await failure;
+});
+
+for (const reason of ["unsupported effort", "failed effort request"]) {
+  test(`Pi restores the native model and reasoning after ${reason}`, async () => {
+    const oldModel = { id: "old", provider: "provider" };
+    const newModel = { id: "new", provider: "provider" };
+    let nativeModel = oldModel;
+    let nativeEffort = "low";
+    const server = Object.assign(Object.create(PiAppServer.prototype), {
+      session: { engine: "pi" }, turnActive: false, currentModel: oldModel, currentThinkingLevel: "low",
+      agentMetadata: { model: "old", modelProvider: "provider", reasoningEffort: "low", serviceTier: null },
+      getControls: async () => ({ models: [{ model: "old", providerId: "provider" }, { model: "new", providerId: "provider" }] }),
+      rpc: { request: async (method: string, input?: Record<string, string>) => {
+        if (method === "set_model") nativeModel = input?.modelId === "new" ? newModel : oldModel;
+        if (method === "get_available_models") return { models: [oldModel, newModel] };
+        if (method === "get_available_thinking_levels") return { levels: reason === "unsupported effort" ? ["low"] : ["low", "high"] };
+        if (method === "set_thinking_level") {
+          nativeEffort = input!.level!;
+          if (nativeEffort === "high") throw new Error("native settings failed");
+        }
+        return {};
+      } }
+    });
+    await assert.rejects(server.updateSettings({ model: "new", effort: "high" }), /reasoning level|native settings failed/);
+    assert.equal(nativeModel, oldModel);
+    assert.equal(nativeEffort, "low");
+    assert.deepEqual(server.metadata, { model: "old", modelProvider: "provider", reasoningEffort: "low", serviceTier: null });
+    assert.equal(server.currentModel, oldModel);
+    assert.equal(server.updatingSettings, false);
+  });
+}
+
+test("Pi reserves asynchronous turn preparation before a settings update can change its model", { timeout: 5_000 }, async () => {
+  let rejectPreparation!: (error: Error) => void;
+  const preparation = new Promise<never>((_resolve, reject) => { rejectPreparation = reject; });
+  let entered!: () => void;
+  const preparing = new Promise<void>((resolve) => { entered = resolve; });
+  const server = Object.assign(Object.create(PiAppServer.prototype), {
+    rpc: {}, currentModel: { id: "model", provider: "provider" }, mcpReady: true,
+    session: { engine: "pi", surfaceKind: "canvas" },
+    nativeCommand: () => { entered(); return preparation; }
+  });
+  const turn = server.startTurn("test", { skills: [], plugins: [], command: "test" });
+  const failed = assert.rejects(turn, /cancelled preparation/);
+  await preparing;
+  await assert.rejects(server.updateSettings({ model: "new" }), /current Pi turn/);
+  rejectPreparation(new Error("cancelled preparation"));
+  await failed;
+  assert.equal(server.startingTurn, false);
+});
