@@ -1,3 +1,4 @@
+import { visibleFastDiagramHistory } from "./fast-diagram-output.js";
 import { isAcpEngine } from "./acp-binary.js";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -50,10 +51,11 @@ export type LocalConversation = {
 };
 
 type StoredConversation = LocalConversation & {
+  fastDiagramMessages?: string[];
   activity?: ReturnType<typeof readHarnessActivity>;
 };
 
-const publicConversation = ({ activity: _activity, ...conversation }: StoredConversation) =>
+const publicConversation = ({ fastDiagramMessages: _fastDiagramMessages, activity: _activity, ...conversation }: StoredConversation) =>
   conversation;
 
 type StoreData = {
@@ -142,6 +144,7 @@ const readConversation = (value: unknown): StoredConversation | null => {
     updatedAt: record.updatedAt,
     messageCount: Math.max(0, Math.floor(record.messageCount)),
     activity: readHarnessActivity(record.activity),
+    ...(Array.isArray(record.fastDiagramMessages) ? { fastDiagramMessages: record.fastDiagramMessages.filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 512) } : {}),
     workspacePath:
       typeof record.workspacePath === "string" ? record.workspacePath : null,
     codexThreadId: typeof record.codexThreadId === "string" ? record.codexThreadId : null,
@@ -259,6 +262,25 @@ export class LocalConversationStore {
       page,
       model
     );
+  }
+
+  async rememberFastDiagramMessage(id: string, itemId: string) {
+    await this.loaded;
+    const conversation = this.data.conversations.find((item) => item.id === id);
+    if (!conversation || conversation.fastDiagramMessages?.includes(itemId)) return;
+    return this.mutate(() => {
+      const messages = conversation.fastDiagramMessages ??= [];
+      if (!messages.includes(itemId)) messages.push(itemId);
+    });
+  }
+
+  async visibleMessages<T extends { id: string; role: string; text: string }>(id: string, messages: T[]): Promise<T[]> {
+    await this.loaded;
+    await this.writeQueue;
+    const hidden = new Set(this.data.conversations.find((item) => item.id === id)?.fastDiagramMessages);
+    return visibleFastDiagramHistory(messages).map((message) => message.role === "assistant" && hidden.has(message.id)
+      ? { ...message, text: "Generated a canvas diagram." }
+      : message);
   }
 
   async recordUsage(id: string, event: Parameters<typeof recordHarnessUsage>[1]) {

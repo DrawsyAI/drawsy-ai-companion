@@ -1,3 +1,4 @@
+import { DiagramSourceStream } from "./diagram-source-stream.js";
 import { QUESTION_TOOL_TIMEOUT_MS } from "./question-tool.js";
 import { homedir } from "node:os";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
@@ -740,6 +741,8 @@ const PI_STATIC_SYSTEM_PROMPT = "You are Drawsy's Pi harness. Drawsy MCP tools o
 const OMP_STATIC_SYSTEM_PROMPT = "You are Drawsy's OMP harness. Drawsy MCP tools operate on the attached Drawsy surface.";
 
 export class PiAppServer {
+  private diagramSources?: DiagramSourceStream;
+
   private rpc: PiRpcProcess | null = null;
   private drawsyMcpClient: McpClient | null = null;
   private readonly hostToolNameToMcpName = new Map<string, string>();
@@ -1334,6 +1337,16 @@ export class PiAppServer {
     }
     if (type === "message_update") {
       const update = record(event.assistantMessageEvent);
+      if (this.turnActive && (update.type === "toolcall_start" || update.type === "toolcall_delta" || update.type === "toolcall_end")) {
+        const partial = record(update.partial);
+        const index = typeof update.contentIndex === "number" ? update.contentIndex : -1;
+        const call = record(update.toolCall ?? (Array.isArray(partial.content) ? partial.content[index] : undefined));
+        const diagram = (this.diagramSources ??= new DiagramSourceStream()).update(
+          string(call.id), string(call.name), call.arguments, update.type === "toolcall_end" ? "submitted" : "streaming"
+        );
+        if (diagram) this.emit(diagram);
+      }
+
       if (this.turnActive && update.type === "text_delta" && typeof update.delta === "string" && this.activeAssistantMessageId) {
         this.emit({ type: "assistant.delta", data: { itemId: this.activeAssistantMessageId, delta: update.delta } });
       }
@@ -1382,6 +1395,8 @@ export class PiAppServer {
       if (!this.turnActive) return;
       const tool = string(event.toolName) || "tool";
       const itemId = string(event.toolCallId) || randomUUID();
+      const diagram = (this.diagramSources ??= new DiagramSourceStream()).update(itemId, tool, event.args, "submitted");
+      if (diagram) this.emit(diagram);
       const complete = type === "tool_execution_end";
       const failed = complete && event.isError === true;
       if (this.engine === "pi" && tool === "subagent") {

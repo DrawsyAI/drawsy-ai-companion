@@ -1,3 +1,4 @@
+import { DiagramSourceStream } from "./diagram-source-stream.js";
 import { extractUserPrompt } from "./conversation-history.js";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
@@ -50,6 +51,8 @@ export const drawsyMcpOverlay = (input: { id: string; command: string; entry: st
 };
 
 export class DeepSeekAppServer {
+  private diagramSources?: DiagramSourceStream;
+
   private rpc: DeepSeekSdkProcess | null = null;
   private agent: AgentMetadata = { model: "", modelProvider: "", reasoningEffort: null, serviceTier: null };
   private modelCatalog: Awaited<ReturnType<typeof getDeepSeekModelCatalog>> | null = null;
@@ -302,6 +305,9 @@ export class DeepSeekAppServer {
         const callId = text(data.callId) || randomUUID();
         const name = text(data.name) || "tool";
         this.toolNames.set(callId, name);
+        const diagram = (this.diagramSources ??= new DiagramSourceStream()).update(callId, name, data.arguments ?? data.args ?? data.input, "submitted");
+        if (diagram) this.emit(diagram);
+
         this.emit({ type: "tool.status", data: { itemId: callId, tool: name, status: "inProgress", message: `Using ${name}` } });
       } else if (kind === "tool/result") {
         const message = rec(data.message); const callId = text(message.toolCallId) || randomUUID();

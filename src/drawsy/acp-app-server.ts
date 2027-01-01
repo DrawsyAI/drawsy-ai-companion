@@ -1,3 +1,4 @@
+import { DiagramSourceStream } from "./diagram-source-stream.js";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -41,6 +42,8 @@ type Message = { id: string; role: "user" | "assistant"; text: string };
 type Permission = { id: string | number; choices: Map<string, string> };
 
 export class AcpAppServer {
+  private diagramSources?: DiagramSourceStream;
+
   private readonly rpc: StdioJsonRpc;
   private readonly history: Message[] = [];
   private readonly permissions = new Map<string, Permission>();
@@ -74,7 +77,7 @@ export class AcpAppServer {
     this.rpc = new StdioJsonRpc(name, this.onNotification, this.onRequest);
     this.rpc.start(command, args, {
       cwd,
-      env: process.env,
+      env: acpEnvironment(session.engine),
       detached: session.isolateProcessGroup
     });
   }
@@ -212,6 +215,9 @@ export class AcpAppServer {
       const status = update.status === "failed" ? "failed" : update.status === "completed" ? "completed" : "inProgress";
       const tool = string(update.title) || this.toolNames.get(itemId) || string(update.kind) || "Tool";
       this.toolNames.set(itemId, tool);
+      const diagram = (this.diagramSources ??= new DiagramSourceStream()).update(itemId, string(update.name) || (tool.endsWith("render_diagram_code") ? tool : ""), update.rawInput, status === "inProgress" ? "streaming" : "submitted");
+      if (diagram) this.emit(diagram);
+
       this.emit({ type: "tool.status", data: { itemId, tool, status } });
     }
   };

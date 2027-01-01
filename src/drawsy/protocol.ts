@@ -522,6 +522,7 @@ export type BridgeEvent =
       data: { folderName: string | null; agent: AgentMetadata; questions?: DrawsyQuestionRequest[]; subagents?: DrawsySubagent[]; turnStatus?: { turnId: string; status: string; error?: string } };
     }
   | { type: "session.closed"; data: { reason: "idle" } }
+  | { type: "diagram.source"; data: { itemId: string; operationId?: string; source: string; status: "streaming" | "submitted" } }
   | { type: "assistant.delta"; data: { delta: string; itemId: string } }
   | {
       type: "assistant.final";

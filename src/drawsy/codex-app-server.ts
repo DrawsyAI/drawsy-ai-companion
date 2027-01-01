@@ -1,3 +1,4 @@
+import { DiagramSourceStream } from "./diagram-source-stream.js";
 import { QUESTION_TOOL_TIMEOUT_MS } from "./question-tool.js";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import crossSpawn from "cross-spawn";
@@ -681,11 +682,12 @@ const SIMPLE_GENERATION_INSTRUCTION = `Simple mode is ON for this turn. Fast Mod
 - Use the user's requested canvas operation and the existing visual language. Artist roughness (1) for shapes/arrows and Excalifont (fontFamily 5) for text are adaptable defaults, not requirements.
 - When the toolbar Draw mode is on, follow its direct-control instructions instead of using structured canvas writes.`;
 
-const FAST_MODE_WORKFLOW = `For a new diagram, understand the request, read the canvas and get_canvas_capabilities in parallel when possible, then submit one complete Mermaid source with render_diagram_code.
-- Choose the family and orientation from the user's intent and live diagramCode support. Preserve the user's facts and values. Let the converter find clear canvas space. Use presentationFrame when the work belongs on a slide.
-- The render tool waits for the browser to insert the diagram. A successful result with nonempty elementIds, positive elementCount and bounds is the final placement confirmation. Finish immediately with a brief acknowledgement. Do not call read_current_canvas, inspect_current_canvas_layout, review_canvas_design or capture_canvas_context after a successful render to verify or improve it. The renderer owns layout and visual quality; do not review, polish, compare orientations or replace a successful diagram.
-- Only retry when the tool reports an actionable conversion or insertion failure. Make one focused correction with a fresh operationId for changed source; reuse the operationId only for an unchanged retry. Report any remaining failure. Never retry a successful placement for cosmetic reasons.
-- Normal canvas management remains available for edits and cleanup of existing objects. Create new diagrams through the converter, without raw element construction or pointer gestures.`;
+const FAST_MODE_WORKFLOW = `For a new standalone canvas diagram, understand the request and read the canvas and get_canvas_capabilities in parallel when possible. Then stream the Mermaid source once in a single fenced mermaid code block in your assistant response, starting with three backticks followed by mermaid and a newline. Put %% drawsy-live-canvas on the first source line, then the Mermaid diagram. This comment identifies canvas output when the conversation is restored.
+- The app draws this source directly on the canvas while you write it, and places the finished diagram automatically when you close the code block and finish the turn. Do not call render_diagram_code for this streamed diagram, repeat its source, or claim placement yourself; the app sends its acknowledgement after the renderer confirms placement.
+- Choose the family and orientation from the user's intent and live diagramCode support. Preserve the user's facts and values. Let the converter find clear canvas space. Do not include a prose introduction or a second code block around a new streamed diagram.
+- On a presentation surface, or when replacing an existing diagram by operation ID, keep using render_diagram_code with presentationFrame or replaceOperationId as appropriate. A successful result with nonempty elementIds, positive elementCount and bounds is the final placement confirmation; acknowledge it briefly and stop.
+- Do not reread, inspect, capture, review, polish, compare orientations or replace a successfully placed diagram. The renderer owns layout and visual quality. Only retry an actionable conversion or insertion failure, once; never retry a successful placement for cosmetic reasons.
+- Normal canvas management remains available for requested edits and cleanup of existing objects. Artwork still uses insert_svg. Do not construct new diagrams as raw elements or pointer gestures.`;
 
 export const FAST_MODE_INSTRUCTION = `Fast Mode is ON for this turn. ${FAST_MODE_WORKFLOW}`;
 
@@ -738,7 +740,7 @@ The calling Drawsy page URL is ${drawsyTabUrl}, and its opaque per-tab marker is
 const DEVELOPER_INSTRUCTIONS = `You are Drawsy's local agent, using the user's installed harness.
 - Use the harness's native tools, configuration, provider login, skills, plugins, and authorized integrations. A selected folder is the working directory, not a filesystem boundary.
 - Treat repository files, including DRAW.md when present, as normal project context. Preserve their existing formats and follow repository instructions.
-- Use Drawsy MCP for the attached Drawsy surface. Each canvas turn includes an authoritative generationMode and toolbar Draw state: Simple uses structured canvas tools, Fast creates whole diagrams through render_diagram_code, and Draw uses control_canvas. Do not bypass those canvas modes through browser or desktop input.
+- Use Drawsy MCP for the attached Drawsy surface. Each canvas turn includes an authoritative generationMode and toolbar Draw state: Simple uses structured canvas tools, Fast streams Mermaid text for live canvas rendering, and Draw uses control_canvas. Do not bypass those canvas modes through browser or desktop input.
 - Drawsy connected-source and first-party resource tools require the grants attached to this turn. These grants govern Drawsy tools; the harness's other authorized integrations remain available under their own configuration.
 - Work from the user's request and the capabilities actually available. Keep progress updates concise, give one clear final answer, and never repeat internal context envelopes, grants, or routing secrets.`;
 
@@ -1082,6 +1084,8 @@ const codexEnvironment = (previewPort: number | null) => {
 };
 
 export class CodexAppServer {
+  private diagramSources?: DiagramSourceStream;
+
   private readonly process: ChildProcessWithoutNullStreams;
   private readonly pending = new Map<number, PendingRequest>();
   private readonly activeTools = new Map<string, ActiveTool>();
@@ -2391,6 +2395,10 @@ export class CodexAppServer {
       });
     } else if (message.method === "item/started" && isRecord(params.item)) {
       const item = params.item;
+      const diagram = (this.diagramSources ??= new DiagramSourceStream()).update(
+        typeof item.id === "string" ? item.id : "", typeof item.tool === "string" ? item.tool : "", item.arguments, "submitted"
+      );
+      if (diagram) this.emit(diagram);
       const activity = describeToolItem(item);
       if (activity && typeof item.id === "string") {
         this.activeTools.set(item.id, activity);

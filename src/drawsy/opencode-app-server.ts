@@ -1,3 +1,4 @@
+import { DiagramSourceStream } from "./diagram-source-stream.js";
 import type { ChildProcess } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, realpath, rm, stat } from "node:fs/promises";
@@ -759,6 +760,8 @@ const createLinuxSandboxArguments = (input: {
 };
 
 export class OpenCodeAppServer {
+  private diagramSources?: DiagramSourceStream;
+
   private process: ChildProcess | null = null;
   private runtimePath: string | null = null;
   private baseUrl: string | null = null;
@@ -2206,6 +2209,13 @@ export class OpenCodeAppServer {
       if (type === "session.tool.input.started" && name !== "tool") {
         this.nativeToolNames.set(callId, name);
       }
+      const diagram = (this.diagramSources ??= new DiagramSourceStream()).update(
+        callId, name === "tool" ? "" : name,
+        type === "session.tool.input.delta" ? properties.delta : type === "session.tool.input.ended" ? properties.text : properties.input,
+        type === "session.tool.called" || type === "session.tool.input.ended" ? "submitted" : "streaming",
+        type === "session.tool.input.delta"
+      );
+      if (diagram) this.emit(diagram);
       const taskTool = name === "subagent" || name === "task";
       const taskInput = isRecord(properties.input)
         ? properties.input
@@ -2324,6 +2334,10 @@ export class OpenCodeAppServer {
     const failed = /(error|fail)/i.test(statusText);
     const done = /(complete|success|done)/i.test(statusText);
     const tool = stringValue(part.tool) || stringValue(part.name) || "tool";
+    const diagram = (this.diagramSources ??= new DiagramSourceStream()).update(
+      partId, tool, isRecord(state.input) && typeof state.input.source === "string" ? state.input : state.raw ?? state.input, statusText === "pending" || statusText === "streaming" ? "streaming" : "submitted"
+    );
+    if (diagram) this.emit(diagram);
     if (tool === "task" || tool === "subagent") {
       const taskInput = toRecord(state.input);
       const taskId = stringValue(part.callID) || partId;

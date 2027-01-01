@@ -1,3 +1,4 @@
+import { FastDiagramOutput } from "./fast-diagram-output.js";
 import { AcpAppServer } from "./acp-app-server.js";
 import { isAcpEngine } from "./acp-binary.js";
 import { QUESTION_TOOL_TIMEOUT_MS, questionToolInput, type QuestionToolReply } from "./question-tool.js";
@@ -564,6 +565,8 @@ export const createDrawsyBridge = (
     options.version || process.env.DRAWSY_COMPANION_VERSION || "0.1.0";
   const selections = new Map<string, FolderSelection>();
   const sessions = new Map<string, Session>();
+  const fastDiagramOutputs = new WeakMap<Session, FastDiagramOutput>();
+  const fastDiagramMessageIds = new WeakMap<Session, Set<string>>();
   const browserTabs = new BrowserTabs();
   const conversationSessions = new Map<string, Session>();
   const conversationStartLocks = new Map<string, Promise<void>>();
@@ -1383,8 +1386,10 @@ export const createDrawsyBridge = (
       previewRequest?: LivePreviewRequest;
       libraryRequest?: CanvasLibraryRequest;
       controlRequest?: CanvasControlRequest;
-    } = {}
+    } = {},
+    streamedFinal = false
   ) => {
+    if (action === "diagram" && !streamedFinal) fastDiagramOutputs.get(session)?.usedRenderTool();
     assertCanvasActionAllowed(session, action, options.libraryRequest);
     if (
       (session.surfaceKind !== "canvas" &&
@@ -1413,6 +1418,31 @@ export const createDrawsyBridge = (
       }, configuredCanvasRequestTimeout);
       session.canvasPending.set(requestId, { resolve, reject, timer });
     });
+  };
+
+  const forwardAgentEvent = (session: Session, event: BridgeEvent) => {
+    const publish = (next: BridgeEvent) => {
+      if (next.type === "diagram.source" && next.data.operationId && session.conversationId) {
+        const known = fastDiagramMessageIds.get(session) ?? new Set<string>();
+        fastDiagramMessageIds.set(session, known);
+        if (!known.has(next.data.itemId)) {
+          known.add(next.data.itemId);
+          void localConversations.rememberFastDiagramMessage(session.conversationId, next.data.itemId).catch(() => console.warn("Drawsy could not save the generated diagram message identity."));
+        }
+      }
+      if (session.engine === "codex") emitCodexEvent(session, next);
+      else emit(session, next);
+    };
+    let output = fastDiagramOutputs.get(session);
+    if (!output) {
+      output = new FastDiagramOutput(
+        () => ({ turnId: session.activeTurnId, enabled: session.activeGenerationMode === "fast" && session.surfaceKind === "canvas" && Boolean(session.canvasId) }),
+        publish,
+        (diagramRequest) => requestCanvas(session, "diagram", { diagramRequest }, true)
+      );
+      fastDiagramOutputs.set(session, output);
+    }
+    if (!output.handle(event)) publish(event);
   };
 
   const readGeneratedImageBytes = async (generated: {
@@ -2277,9 +2307,8 @@ export const createDrawsyBridge = (
               existingConversationSession.folder.path === folder.path
             ) {
               try {
-                const messages = (
-                  await existingConversationSession.agent.getConversationMessages()
-                ).map((message) =>
+                const history = await existingConversationSession.agent.getConversationMessages();
+                const messages = (await localConversations.visibleMessages(conversationId, fastDiagramOutputs.get(existingConversationSession)?.visibleHistory(history) ?? history)).map((message) =>
                   message.role === "assistant"
                     ? {
                         ...message,
@@ -2327,8 +2356,7 @@ export const createDrawsyBridge = (
           const startupSubagents: Array<Extract<BridgeEvent, { type: "subagent.updated" }>> = [];
           const onAgentEvent = (event: BridgeEvent) => {
             if (sessionRef) {
-              if (engine === "codex") emitCodexEvent(sessionRef, event);
-              else emit(sessionRef, event);
+              forwardAgentEvent(sessionRef, event);
             } else if (event.type === "subagent.updated") {
               startupSubagents.push(event);
             }
@@ -2498,7 +2526,7 @@ export const createDrawsyBridge = (
           );
           let messages;
           try {
-            messages = (await agent.getConversationMessages()).map((message) =>
+            messages = (await localConversations.visibleMessages(conversationId, await agent.getConversationMessages())).map((message) =>
               message.role === "assistant"
                 ? {
                     ...message,
@@ -2557,6 +2585,8 @@ export const createDrawsyBridge = (
             }
           })}\n`
         );
+        const diagram = fastDiagramOutputs.get(session)?.snapshot();
+        if (diagram) response.write(`${JSON.stringify(diagram)}\n`);
         const heartbeat = setInterval(() => response.write("\n"), 15_000);
         request.on("close", () => {
           clearInterval(heartbeat);
