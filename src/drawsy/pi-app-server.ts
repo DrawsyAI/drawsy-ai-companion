@@ -47,7 +47,7 @@ import {
 import { extractUserPrompt } from "./conversation-history.js";
 import { resolvePiBinary } from "./pi-binary.js";
 import { forceStopNativeCli, spawnNativeCli } from "./native-cli.js";
-import { drawsyMcpProcess, resolveDrawsyMcpEntry } from "./mcp-launcher.js";
+import { DRAWSY_LOCAL_MCP_NAME, drawsyMcpProcess, resolveDrawsyMcpEntry } from "./mcp-launcher.js";
 import { executableEnvironment } from "./executable-resolver.js";
 
 import { inclusiveTokenCount, usageEvent } from "./agent-usage.js";
@@ -261,7 +261,7 @@ export const ompHostToolDefinitions = (tools: Array<{
 }>) => {
   const usedNames = new Set<string>();
   return tools.map((tool) => {
-    const fullName = `drawsy__${tool.name}`.replace(/[^A-Za-z0-9_-]/g, "_");
+    const fullName = `${DRAWSY_LOCAL_MCP_NAME}__${tool.name}`.replace(/[^A-Za-z0-9_-]/g, "_");
     const hash = createHash("sha256").update(tool.name).digest("hex").slice(0, 8);
     const baseName = fullName.length <= 64
       ? fullName

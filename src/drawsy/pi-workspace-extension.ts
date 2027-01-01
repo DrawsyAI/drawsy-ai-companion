@@ -16,6 +16,9 @@ const workspaceTimeoutMarker = process.env.DRAWSY_PI_ENGINE === "omp"
   ? "DRAWSY_OMP_WORKSPACE_TIMEOUT"
   : "DRAWSY_PI_MCP_TIMEOUT";
 
+// Same value as DRAWSY_LOCAL_MCP_NAME. Pi loads this file on its own, so it is repeated here.
+const localMcpName = "drawsy_canvas";
+
 export default function (pi: ExtensionApi) {
   const workspaceRoot = process.env.DRAWSY_PI_WORKSPACE_ROOT;
   const runtimePath = process.env.DRAWSY_PI_RUNTIME_PATH;
@@ -40,7 +43,7 @@ export default function (pi: ExtensionApi) {
   const mcpEntry = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "mcp.js");
   const ompHostTools = process.env.DRAWSY_PI_ENGINE === "omp";
   if (!ompHostTools) {
-    pi.registerMcpServer("drawsy", {
+    pi.registerMcpServer(localMcpName, {
       command: process.execPath,
       args: [mcpEntry],
       env: mcpEnv,
@@ -53,7 +56,7 @@ export default function (pi: ExtensionApi) {
   pi.on("session_start", () => {
     const startedAt = Date.now();
     const timer = setInterval(() => {
-      const drawsyToolsReady = ompHostTools || pi.getActiveTools().some((name) => name.startsWith("mcp__drawsy__"));
+      const drawsyToolsReady = ompHostTools || pi.getActiveTools().some((name) => name.startsWith(`mcp__${localMcpName}__`));
       if (drawsyToolsReady) {
         clearInterval(timer);
         process.stderr.write(`${workspaceReadyMarker}\n`);

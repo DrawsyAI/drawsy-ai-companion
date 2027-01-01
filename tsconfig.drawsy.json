@@ -13,6 +13,6 @@
     "noUncheckedIndexedAccess": true,
     "types": ["node"]
   },
-  "include": ["src/**/*.ts"],
+  "include": ["src/**/*.ts", "src/app/*.cts"],
   "exclude": ["src/**/*.test.ts"]
 }

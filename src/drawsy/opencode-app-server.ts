@@ -18,6 +18,7 @@ import {
 import { resolveOpenCodeBinary } from "./opencode-binary.js";
 import { forceStopNativeCli, spawnNativeCli } from "./native-cli.js";
 import {
+  DRAWSY_LOCAL_MCP_NAME,
   drawsyMcpProcess,
   resolveDrawsyMcpEntry
 } from "./mcp-launcher.js";
@@ -368,8 +369,16 @@ export const openCodeMcpServerOptions = (
       })
     : Object.entries(toRecord(value));
   return entries
-    .flatMap(([name, statusValue]) => {
-      if (!name.trim()) return [];
+    .flatMap(([serverName, statusValue]) => {
+      if (!serverName.trim()) return [];
+      // Show the companion's own connection as "drawsy". A hosted one the user
+      // added under that name stays listed, but can't be mistaken for it.
+      const name =
+        serverName === DRAWSY_LOCAL_MCP_NAME
+          ? "drawsy"
+          : serverName === "drawsy"
+          ? "drawsy (hosted)"
+          : serverName;
       const status = toRecord(statusValue);
       const tools = toRecord(status.tools);
       return [
@@ -1284,7 +1293,7 @@ export class OpenCodeAppServer {
   private async attachDrawsyMcp() {
     const mcpEntry = resolveDrawsyMcpEntry(import.meta.url);
     const mcpProcess = drawsyMcpProcess(mcpEntry);
-    await this.request<void>("/api/experimental/mcp/drawsy", {
+    await this.request<void>(`/api/experimental/mcp/${DRAWSY_LOCAL_MCP_NAME}`, {
       method: "PUT",
       body: JSON.stringify({
         config: {
@@ -1315,7 +1324,7 @@ export class OpenCodeAppServer {
       const response = await this.request<JsonObject>("/api/mcp");
       const servers = Array.isArray(response.data) ? response.data : [];
       const drawsy = toRecord(
-        servers.map(toRecord).find((server) => server.name === "drawsy")
+        servers.map(toRecord).find((server) => server.name === DRAWSY_LOCAL_MCP_NAME)
       );
       const status = toRecord(drawsy.status);
       if (status.status === "connected") return;

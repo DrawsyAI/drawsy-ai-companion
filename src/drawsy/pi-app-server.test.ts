@@ -1,3 +1,4 @@
+import { DRAWSY_LOCAL_MCP_NAME } from "./mcp-launcher.js";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -74,7 +75,7 @@ test("OMP host tools receive unique, provider-safe names and retain MCP schemas"
   assert.ok(names.every((name) => name.length <= 64 && /^[A-Za-z0-9_-]+$/.test(name)));
   assert.equal(definitions[0]!.label, "Search");
   assert.deepEqual(definitions[0]!.parameters, { type: "object" });
-  assert.equal(definitions[2]!.name.startsWith("drawsy__find_item_"), true);
+  assert.equal(definitions[2]!.name.startsWith("drawsy_canvas__find_item_"), true);
 });
 
 test("OMP provider failures use the active OMP login in their message", () => {
@@ -491,7 +492,7 @@ test("Pi extension attaches the Drawsy MCP server and injects per-turn instructi
     });
     assert.deepEqual(registeredTools, []);
     assert.equal(servers.length, 1);
-    assert.equal(servers[0]?.name, "drawsy");
+    assert.equal(servers[0]?.name, DRAWSY_LOCAL_MCP_NAME);
     assert.equal(servers[0]?.config.cwd, root);
     const injected = await handlers.get("before_agent_start")?.({ systemPrompt: "native prompt" }) as { systemPrompt: string };
     assert.match(injected.systemPrompt, /Canvas instructions/);

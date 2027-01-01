@@ -4,7 +4,7 @@ The private `drawsy-ai-mcp` repository remains the historical implementation rec
 
 ## Included here
 
-- local Codex, OpenCode, Pi, Oh My Pi, and DeepSeek Harness lifecycle;
+- local Codex, OpenCode, Pi, Oh My Pi, Claude Code (ACP), Antigravity CLI and DeepSeek Harness lifecycle;
 - installed-engine detection;
 - selected-folder working-directory selection with each harness's native permission model;
 - Drawsy bridge protocol and loopback authentication;

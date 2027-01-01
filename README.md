@@ -5,7 +5,7 @@
 [![npm version](https://img.shields.io/npm/v/%40drawsy%2Fcompanion?label=npm)](https://www.npmjs.com/package/@drawsy/companion)
 [![MIT License](https://img.shields.io/badge/license-MIT-685ED8.svg)](LICENSE)
 
-Drawsy Companion is the local desktop runtime that connects the Drawsy web client to local coding harnesses already installed on the user's device: Codex, OpenCode, Pi, Oh My Pi, and DeepSeek Harness.
+Drawsy Companion is the local desktop runtime that connects the Drawsy web client to local coding harnesses already installed on the user's device: Codex, OpenCode, Pi, Oh My Pi, Claude Code (ACP), Antigravity CLI and DeepSeek Harness.
 
 It is a bridge, not an AI engine, hosted backend, or cloud service. The desktop app keeps the local bridge available in the background, detects installed harnesses, starts a local session in the selected working directory when Drawsy requests one, and exposes the Drawsy MCP only to that session.
 
@@ -41,11 +41,17 @@ macOS and Linux installers are published on the [GitHub Releases page](https://g
 
 The GitHub Windows `.exe` and `.zip` are unsigned and may show a security warning. The Store version is the recommended Windows install.
 
-Install and launch the companion when you want to use local mode. It stays visible as a tray/menu-bar application while it is running and listens only on loopback. Windows opens a small welcome window with **Open Drawsy**, which opens https://drawsyai.com in your default browser, and status for Companion plus the supported harnesses. Status is refreshed when you reopen the window or choose **Refresh engine status** in the tray menu. Linux keeps its existing status window. Click the tray icon or choose **Open status window** to reopen it. Closing the window hides it back to the tray. It does not start automatically when you sign in. Choose **Quit Drawsy Companion** from the tray/menu-bar menu to stop local access; a terminal process is not required for normal use.
+Launch Drawsy AI Companion when you want to use local tools. Windows opens the status window on launch. On macOS and Linux, choose **Open status window** from the menu bar or tray. Companion listens only on loopback and does not start automatically when you sign in.
+
+Choose **Open Drawsy AI** to open https://drawsyai.com in your browser. **7 local agents** shows the tools Companion can detect on this computer and setup guides for missing tools. If no local agent is detected, you can also choose **Use Sparx** to work online. After installation, choose **Check again** or **Refresh engine status** in the tray menu.
+
+**Ready** means Companion found a local agent. **Connecting** appears when you open Drawsy AI from Companion. In your canvas, open the **Drawsy AI** panel and select a local agent and folder if prompted.
+
+**Connected** means a Drawsy client is subscribed to an authenticated local agent session. **Disconnected** appears when the last client leaves and a local agent is still available. Opening the panel again can reconnect using the saved folder. Closing the Companion window keeps it running. Choose **Quit Drawsy Companion** from the tray or menu bar to stop local access.
 
 The companion does not install, bundle, or authenticate any harness. It reports whether each executable is detected; that status does not prove that the harness can start or that its provider account is configured. Sessions run in the selected folder as their working directory and use the harness's native profile, tools, login, and permission behavior. Companion does not impose an additional filesystem jail. Harness availability and runtime support can differ by operating system; detection alone is not a runtime compatibility claim.
 
-Companion discovers executables on its process `PATH` and the user's login-shell `PATH` where available. Override a path with `DRAWSY_CODEX_BIN`, `DRAWSY_OPENCODE_BIN`, `DRAWSY_PI_BIN`, `DRAWSY_OMP_BIN`, or `DRAWSY_DEEPSEEK_BIN`. DeepSeek Harness is also checked in its standard macOS Applications locations. Detection validates each executable's `--version` response. The published MCP harness checks cover protocol integration; they do not establish OS-specific GUI/runtime compatibility.
+Companion discovers executables on its process `PATH` and the user's login-shell `PATH` where available. Override a path with `DRAWSY_CODEX_BIN`, `DRAWSY_OPENCODE_BIN`, `DRAWSY_PI_BIN`, `DRAWSY_OMP_BIN`, `DRAWSY_AGY_BIN`, `DRAWSY_CLAUDE_ACP_BIN`, or `DRAWSY_DEEPSEEK_BIN`. DeepSeek Harness is also checked in its standard macOS Applications locations. Discovery uses version probes for the versioned engines. The Claude ACP adapter is checked with --version and Antigravity with acp --help. Both adapters must be installed separately. The published MCP harness checks cover protocol integration; they do not establish OS-specific GUI/runtime compatibility.
 
 Antigravity uses Google's [Antigravity CLI ACP server](https://antigravity.google/docs/cli/acp). Install an ACP-capable `agy`, then sign in through Antigravity. Claude uses the [Claude Agent ACP adapter](https://github.com/agentclientprotocol/claude-agent-acp). Install `@agentclientprotocol/claude-agent-acp` so `claude-agent-acp` is on PATH, and configure authentication through Claude. Set `DRAWSY_AGY_BIN` or `DRAWSY_CLAUDE_ACP_BIN` if needed to point Drawsy to an executable.
 
@@ -58,7 +64,7 @@ Harnesses receive Drawsy's native canvas control tools for local visual interact
 ```mermaid
 flowchart LR
   Web["Drawsy web client"] -->|"loopback HTTP"| Companion["Drawsy Companion"]
-  Companion -->|"selected folder as cwd"| Harnesses["Codex · OpenCode · Pi · Oh My Pi · DeepSeek"]
+  Companion -->|"selected folder as cwd"| Harnesses["Codex · OpenCode · Pi · Oh My Pi · DeepSeek · Claude · Antigravity"]
   Companion -->|"stdio + session secret"| MCP["Drawsy MCP"]
   MCP -->|"authenticated loopback calls"| Companion
   Companion --> Folder["Local workspace"]
@@ -67,7 +73,7 @@ flowchart LR
 
 The local path provides:
 
-- installed Codex, OpenCode, Pi, Oh My Pi, and DeepSeek Harness detection through `GET /v1/engines`;
+- installed Codex, OpenCode, Pi, Oh My Pi, Claude Code (ACP), Antigravity CLI and DeepSeek Harness detection through `GET /v1/engines`;
 - an OS-selected folder as each harness session's working directory;
 - surface-scoped canvas, presentation, image, context, and preview operations;
 - local conversation state and session cleanup;
@@ -89,7 +95,7 @@ Mermaid input is limited to 256 KiB UTF-8 and requires an `operationId`; `replac
 ### Included
 
 - Electron tray/background application;
-- local Codex, OpenCode, Pi, Oh My Pi, and DeepSeek Harness lifecycle;
+- local Codex, OpenCode, Pi, Oh My Pi, Claude Code (ACP), Antigravity CLI and DeepSeek Harness lifecycle;
 - installed-engine detection;
 - selected-folder working-directory selection and harness-native permission behavior;
 - Drawsy bridge protocol and loopback authentication;

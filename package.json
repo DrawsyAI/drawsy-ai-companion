@@ -68,7 +68,7 @@
       "dist/drawsy/**/*",
       "skills/**/*",
       "build/icon.png",
-      "build/companion-connection.svg",
+      "build/status/**/*",
       "THIRD_PARTY_NOTICES.md",
       "package.json"
     ],

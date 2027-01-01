@@ -9,9 +9,11 @@ import {
 } from "electron";
 import type { OpenDialogOptions } from "electron";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { readFileSync } from "node:fs";
 import path from "node:path";
-import { createWindowsStatusPage, DRAWSY_URL, windowsStatus } from "./status-window.js";
+import { agentIds, DRAWSY_URL, guideFor, statusView, type Status } from "./status-window.js";
+import { scanEngines, ScanTimeout } from "./discovery.js";
+import type { LocalEngineStatus } from "../drawsy/engine-status.js";
+import { normalizeFolder } from "../drawsy/folder-picker.js";
 
 import { createDrawsyBridge } from "../drawsy/bridge.js";
 import { loadDrawsyEnvironment } from "../drawsy/environment.js";
@@ -20,8 +22,6 @@ const environmentMode = loadDrawsyEnvironment({
   mode: app.isPackaged ? "production" : process.env.NODE_ENV ?? "development",
   loadFile: !app.isPackaged
 });
-import { readLocalEngineStatus } from "../drawsy/engine-status.js";
-import { normalizeFolder } from "../drawsy/folder-picker.js";
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 
@@ -29,6 +29,8 @@ if (!gotSingleInstanceLock) {
   app.quit();
 } else {
   let presenceWindow: BrowserWindow | null = null;
+  // did-finish-load sends the latest state, without triggering another scan.
+  let statusPageLoaded = false;
 
   const folderPreferencesPath = () =>
     path.join(app.getPath("userData"), "folder-preferences.json");
@@ -72,8 +74,14 @@ if (!gotSingleInstanceLock) {
               ? presenceWindow
               : undefined;
           const wasMinimized = parentWindow?.isMinimized() ?? false;
+          // Windows: the request comes from the browser, so Windows refuses focus() for this
+          // background app and the dialog opened behind the browser. A topmost owner keeps
+          // its dialog above other windows; it is reset in finally. Stacking order only, so
+          // Windows' focus rule does not apply.
+          const raiseAboveBrowser = process.platform === "win32" && parentWindow !== undefined;
           if (parentWindow) {
             if (wasMinimized) parentWindow.restore();
+            if (raiseAboveBrowser) parentWindow.setAlwaysOnTop(true);
             parentWindow.show();
             parentWindow.focus();
           }
@@ -95,12 +103,70 @@ if (!gotSingleInstanceLock) {
             await rememberFolder(folder.path);
             return folder;
           } finally {
+            // Windows: undo the always-on-top set above once the dialog is closed.
+            if (raiseAboveBrowser && parentWindow && !parentWindow.isDestroyed()) {
+              parentWindow.setAlwaysOnTop(false);
+            }
             if (wasMinimized && parentWindow && !parentWindow.isDestroyed()) {
               parentWindow.minimize();
             }
           }
         }
       : undefined;
+  const state: Status = {
+    bridge: "starting", scan: "checking", engines: [], connected: [], hasConnected: false, page: "home"
+  };
+  let tray: Tray | null = null;
+  let closing = false;
+  let waitingTimer: NodeJS.Timeout | undefined;
+  let scan: Promise<LocalEngineStatus[]> | undefined;
+  const lifetime = new AbortController();
+
+  const updateWindow = () => {
+    const win = presenceWindow;
+    if (!win || !statusPageLoaded || win.isDestroyed() || closing) return;
+    const view = statusView(state);
+    win.webContents.send("status:view", { ...view, error: state.error }, agentIds);
+  };
+
+  const setPage = (page: Status["page"]) => {
+    clearTimeout(waitingTimer);
+    state.page = page;
+    state.error = undefined;
+    updateWindow();
+    if (page === "connecting") {
+      waitingTimer = setTimeout(() => setPage("waiting"), 45_000);
+    }
+  };
+
+  const readEngines = () => {
+    if (scan) return scan;
+    scan = scanEngines(lifetime.signal).then(engines => {
+      state.engines = engines;
+      state.scan = "complete";
+      return engines;
+    }).catch((error: unknown) => {
+      state.scan = error instanceof ScanTimeout ? "timeout" : "failed";
+      if (state.page === "agents") state.page = "home";
+      throw error;
+    }).finally(() => {
+      scan = undefined;
+      if (!closing) {
+        refreshMenu();
+        updateWindow();
+      }
+    });
+    return scan;
+  };
+
+  const refresh = () => {
+    if (closing || state.bridge !== "running") return;
+    state.scan = "checking";
+    setPage("home");
+    refreshMenu();
+    void readEngines().catch(error => console.warn("Could not check local agents.", error));
+  };
+
   const bridge = createDrawsyBridge({
     host: "127.0.0.1",
     allowedOrigins:
@@ -108,202 +174,178 @@ if (!gotSingleInstanceLock) {
         ? ["https://drawsyai.com"]
         : undefined,
     folderPicker: nativeFolderPicker,
-    version: app.getVersion()
+    version: app.getVersion(),
+    readEngines,
+    onConnectedEngines: engines => {
+      if (engines.length) state.hasConnected = true;
+      state.connected = engines;
+      if (state.page === "agents") return;
+      setPage("home");
+    }
   });
-  let tray: Tray | null = null;
-  let closing = false;
-  let bridgeRunning = false;
 
-  const refreshWindowStatus = (engines?: ReturnType<typeof readLocalEngineStatus>) => {
-    if (process.platform !== "win32" || !presenceWindow || presenceWindow.webContents.isLoading()) return;
-    const statuses = windowsStatus(engines ?? readLocalEngineStatus(), bridgeRunning);
-    void presenceWindow.webContents.executeJavaScript(`
-      for (const status of ${JSON.stringify(statuses)}) {
-        const element = document.getElementById(status.id);
-        if (element) {
-          if (element.textContent !== status.text) element.textContent = status.text;
-          element.dataset.available = String(status.available);
-        }
-      }
-    `).catch((error) => console.warn("Could not refresh Companion status.", error));
-  };
-
-  const trayImage = nativeImage.createFromPath(
-    path.join(app.getAppPath(), "build/icon.png")
-  );
-
-  const engineLabel = (name: string, installed: boolean, version?: string) =>
-    `${name}: ${installed ? `available${version ? ` (${version})` : ""}` : "not found"}`;
-
+  const trayImage = nativeImage.createFromPath(path.join(app.getAppPath(), "build/icon.png"));
   const refreshMenu = () => {
     if (!tray) return;
-    const engines = readLocalEngineStatus();
-    refreshWindowStatus(engines);
-    tray.setContextMenu(
-      Menu.buildFromTemplate([
-        {
-          label: "Drawsy Companion",
-          enabled: false
-        },
-        {
-          label: `Local bridge: ${bridge.address}`,
-          enabled: false
-        },
-        {
-          label: `Version: ${app.getVersion()}`,
-          enabled: false
-        },
-        {
-          label: `Connectors: ${bridge.connectorRouting}`,
-          enabled: false
-        },
-        ...(process.platform === "darwin"
-          ? []
-          : [
-              {
-                label: "Open status window",
-                click: showPresenceWindow
-              }
-            ]),
-        { type: "separator" },
-        ...engines.map((engine) => ({
-          label: engineLabel(engine.name, engine.installed, engine.version),
-          enabled: false
-        })),
-        { type: "separator" },
-        {
-          label: "Refresh engine status",
-          click: refreshMenu
-        },
-        {
-          label: "Quit Drawsy Companion",
-          click: () => {
-            void shutdown();
-          }
-        }
-      ])
-    );
+    const rows = state.scan === "complete" ? state.engines.map(engine => ({
+      label: engine.name + ": " + (engine.installed
+        ? "available" + (engine.version ? " (" + engine.version + ")" : "")
+        : "not found"),
+      enabled: false
+    })) : [{
+      label: state.bridge === "offline" ? "Companion is offline"
+        : state.scan === "checking" ? "Checking local agents…" : "Agent check failed",
+      enabled: false
+    }];
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: "Drawsy AI Companion", enabled: false },
+      { label: "Local bridge: " + bridge.address, enabled: false },
+      { label: "Version: " + app.getVersion(), enabled: false },
+      { label: "Connectors: " + bridge.connectorRouting, enabled: false },
+      { label: "Open status window", click: showPresenceWindow },
+      { type: "separator" },
+      ...rows,
+      { type: "separator" },
+      { label: "Refresh engine status", click: refresh, enabled: state.bridge === "running" },
+      { label: "Quit Drawsy Companion", click: () => void shutdown() }
+    ]));
   };
 
   const showPresenceWindow = () => {
-    if (!presenceWindow) return;
+    if (!presenceWindow) {
+      createPresenceWindow(true);
+      if (!scan) refresh();
+      return;
+    }
     if (presenceWindow.isMinimized()) presenceWindow.restore();
     presenceWindow.show();
     presenceWindow.focus();
-    refreshWindowStatus();
+    if (state.page === "home" && !scan) refresh();
   };
 
   const shutdown = async () => {
     if (closing) return;
     closing = true;
+    clearTimeout(waitingTimer);
+    lifetime.abort();
     tray?.destroy();
     tray = null;
     presenceWindow?.destroy();
     presenceWindow = null;
-    await bridge.close();
+    await bridge.close().catch(error => console.warn("Could not close Companion.", error));
     app.exit(0);
   };
 
-  const createPresenceWindow = () => {
-    if (process.platform === "darwin" || presenceWindow) return;
+  const startBridge = async () => {
+    state.bridge = "starting";
+    setPage("home");
+    try {
+      await bridge.listen();
+    } catch (error) {
+      console.warn("Could not start the local bridge.", error);
+      state.bridge = "offline";
+      updateWindow();
+      refreshMenu();
+      showPresenceWindow();
+      return;
+    }
+    state.bridge = "running";
+    refresh();
+  };
 
-    presenceWindow = new BrowserWindow({
-      width: process.platform === "win32" ? 560 : 360,
-      height: process.platform === "win32" ? 580 : 220,
-      minWidth: 320,
-      minHeight: process.platform === "win32" ? 500 : 180,
-      title: process.platform === "win32" ? "DrawsyAI Companion" : "Drawsy Companion",
+  const handleAction = async (action: unknown) => {
+    if (closing) return;
+    const guide = guideFor(action);
+    if (action === "back") return setPage("home");
+    if (action === "scan") return refresh();
+    if (action === "restart" && state.bridge === "offline") return startBridge();
+    if (action === "agents" && state.scan === "complete") return setPage("agents");
+    if (action === "sparx") return setPage("sparx");
+    if (action === "waiting" && state.page === "connecting") return setPage("waiting");
+    if (!guide && action !== "open" && action !== "web") return;
+
+    // Only fixed destinations from our catalog can leave the sandbox.
+    if (action === "open" && !state.connected.length) setPage("connecting");
+    try {
+      await shell.openExternal(guide ?? DRAWSY_URL);
+    } catch {
+      if (state.page === "connecting") setPage("waiting");
+      state.error = "Could not open your browser. Please try again.";
+      updateWindow();
+    }
+  };
+
+  const createPresenceWindow = (show: boolean) => {
+    if (presenceWindow || closing) return;
+    const win = new BrowserWindow({
+      width: 526, height: 320, useContentSize: true,
+      minWidth: 320, minHeight: 320,
+      title: "Drawsy AI Companion",
       icon: path.join(app.getAppPath(), "build/icon.png"),
       show: false,
-      skipTaskbar: true,
+      // Windows keeps a taskbar entry. Closing still hides the window to the tray.
+      skipTaskbar: process.platform !== "win32",
       autoHideMenuBar: true,
-      backgroundColor: process.platform === "win32" ? "#fbfafc" : "#15131d",
+      backgroundColor: "#19191c",
       webPreferences: {
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true
+        preload: path.join(app.getAppPath(), "dist/app/status-preload.cjs"),
+        contextIsolation: true, nodeIntegration: false, sandbox: true
       }
     });
-
-    const statusPage = process.platform === "win32"
-      ? createWindowsStatusPage(app.getVersion(), readFileSync(path.join(app.getAppPath(), "build/companion-connection.svg"), "utf8"))
-      : `<!doctype html>
-      <html lang="en">
-        <head>
-          <meta charset="utf-8">
-          <meta name="viewport" content="width=device-width, initial-scale=1">
-          <title>Drawsy Companion</title>
-          <style>
-            :root { color-scheme: dark; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-            body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #15131d; color: #f4f1fa; }
-            main { width: 100%; box-sizing: border-box; padding: 28px; }
-            h1 { margin: 0 0 10px; font-size: 21px; }
-            p { margin: 6px 0; color: #bcb5ca; font-size: 14px; }
-            code { color: #d7c8ff; }
-          </style>
-        </head>
-        <body>
-          <main>
-            <h1>Drawsy Companion</h1>
-            <p>Local bridge is running.</p>
-            <p><code>${bridge.address}</code></p>
-            <p>Version: <code>${app.getVersion()}</code></p>
-            <p>Connectors: <code>${bridge.connectorRouting}</code></p>
-            <p>Use the tray icon for engine status and quit.</p>
-          </main>
-        </body>
-      </html>`;
-    if (process.platform === "win32") {
-      const openDrawsy = () => {
-        void shell.openExternal(DRAWSY_URL).catch((error) => {
-          console.warn("Could not open Drawsy in the browser.", error);
-          void presenceWindow?.webContents.executeJavaScript(
-            `document.getElementById('browser-caption').textContent = 'Could not open your browser. Please try again.'`
-          ).catch(() => {});
-        });
-      };
-      presenceWindow.webContents.on("will-navigate", (event, url) => {
-        event.preventDefault();
-        if (url === DRAWSY_URL || url === `${DRAWSY_URL}/`) openDrawsy();
-      });
-      presenceWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-      presenceWindow.webContents.on("did-finish-load", () => refreshWindowStatus());
-      presenceWindow.once("ready-to-show", showPresenceWindow);
-    }
-    void presenceWindow.loadURL(
-      `data:text/html;charset=utf-8,${encodeURIComponent(statusPage)}`
-    );
-    presenceWindow.on("close", (event) => {
+    presenceWindow = win;
+    statusPageLoaded = false;
+    win.webContents.on("will-navigate", event => event.preventDefault());
+    win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    win.webContents.ipc.on("status:action", (event, action: unknown) => {
+      if (event.senderFrame === win.webContents.mainFrame) void handleAction(action);
+    });
+    // Fit the content when changing pages, without shrinking a user-enlarged window.
+    let fittedHeight = 320;
+    win.webContents.ipc.on("status:height", (event, height: number) => {
+      if (event.senderFrame !== win.webContents.mainFrame || !Number.isFinite(height)) return;
+      if (win.isMaximized() || win.isFullScreen() || win.isMinimized()) return;
+      const [width = 526, current = 320] = win.getContentSize();
+      const desired = Math.min(560, Math.max(320, Math.ceil(height)));
+      if (current < desired || (Math.abs(current - fittedHeight) <= 1 && desired < fittedHeight)) {
+        fittedHeight = desired;
+        win.setContentSize(width, desired);
+      }
+    });
+    win.webContents.on("did-finish-load", () => {
+      statusPageLoaded = true;
+      updateWindow();
+    });
+    if (show) win.once("ready-to-show", () => win.show());
+    void win.loadFile(path.join(app.getAppPath(), "build/status/index.html")).catch(error => {
+      if (closing || win.isDestroyed()) return;
+      console.warn("Could not load Companion status.", error);
+      win.destroy();
+      dialog.showErrorBox("Drawsy AI Companion", "The status window could not load. Reopen it from the tray or reinstall Companion.");
+    });
+    win.on("close", event => {
       if (closing) return;
       event.preventDefault();
-      presenceWindow?.hide();
+      win.hide();
+      setPage("home");
     });
-    presenceWindow.on("closed", () => {
+    win.on("closed", () => {
       presenceWindow = null;
+      statusPageLoaded = false;
     });
   };
 
   const start = async () => {
     app.setAppUserModelId("ai.drawsy.companion");
-
-    // Companion is deliberately user-launched. This also clears the login item
-    // created by older builds that enabled automatic startup.
+    // Preserve the user-launched lifecycle and clear old login items.
     if (process.platform === "darwin" || process.platform === "win32") {
       app.setLoginItemSettings({ openAtLogin: false });
     }
-
-    createPresenceWindow();
-    await bridge.listen();
-    bridgeRunning = true;
-    if (process.platform === "win32") {
-      refreshWindowStatus();
-    }
+    if (process.platform !== "darwin") createPresenceWindow(process.platform === "win32");
     tray = new Tray(trayImage);
-    tray.setToolTip("Drawsy Companion");
-    if (process.platform !== "darwin") {
-      tray.on("click", showPresenceWindow);
-    }
+    tray.setToolTip("Drawsy AI Companion");
+    if (process.platform !== "darwin") tray.on("click", showPresenceWindow);
     refreshMenu();
+    await startBridge();
   };
 
   app.on("activate", () => {
@@ -335,7 +377,7 @@ if (!gotSingleInstanceLock) {
   void app.whenReady().then(start).catch(async (error) => {
     await dialog.showMessageBox({
       type: "error",
-      title: "Drawsy Companion could not start",
+      title: "Drawsy AI Companion could not start",
       message: error instanceof Error ? error.message : String(error)
     });
     app.exit(1);

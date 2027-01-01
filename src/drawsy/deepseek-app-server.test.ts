@@ -14,7 +14,7 @@ test("DeepSeek Harness launches the native SDK profile with an additive patch", 
   });
   assert.match(overlay, /- insert:/);
   assert.match(overlay, /name: '@deepseek-ai\/dsh-mcp-client'/);
-  assert.match(overlay, /serverName: drawsy/);
+  assert.match(overlay, /serverName: drawsy_canvas\n/);
   assert.match(overlay, /startupTimeoutMs: 30000/);
   assert.match(overlay, /failOnStartupError: true/);
   assert.match(overlay, /DRAWSY_SESSION_SECRET: "secret"/);

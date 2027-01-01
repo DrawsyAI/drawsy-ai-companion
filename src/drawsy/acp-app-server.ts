@@ -7,7 +7,7 @@ import { extractUserPrompt } from "./conversation-history.js";
 import {
   autoLoadedBundledSkills, getDeveloperInstructions, loadBundledFastDiagramSkill, loadBundledSkillPrompt, loadBundledSkills
 } from "./codex-app-server.js";
-import { drawsyMcpProcess, resolveDrawsyMcpEntry } from "./mcp-launcher.js";
+import { DRAWSY_LOCAL_MCP_NAME, drawsyMcpProcess, resolveDrawsyMcpEntry } from "./mcp-launcher.js";
 import { isRecord } from "./protocol.js";
 import type {
   AgentCommandOption, AgentConnectorSource, AgentContextCapture, AgentControls, AgentMetadata,
@@ -130,7 +130,7 @@ export class AcpAppServer {
     };
     const params = {
       cwd: this.cwd,
-      mcpServers: [{ name: "drawsy", command: mcp.command, args: mcp.args,
+      mcpServers: [{ name: DRAWSY_LOCAL_MCP_NAME, command: mcp.command, args: mcp.args,
         env: Object.entries(env).map(([name, value]) => ({ name, value })) }]
     };
     const marker = path.join(this.session.runtimePath, "acp-session");
