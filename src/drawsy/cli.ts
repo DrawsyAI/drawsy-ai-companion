@@ -110,9 +110,9 @@ const acquire = async () => {
     // cannot reach this cleanup concurrently.
     const record = await readRuntime();
     if (record && alive(record.pid)) throw new Error("Companion CLI is already running. Use drawsy-companion status.");
-    const info = await stat(lockDirectory).catch(() => null);
-    if (!record && info && Date.now() - info.mtimeMs < 30_000) throw new Error("Companion is starting. Try again shortly.");
-    await rm(lockDirectory, { recursive: true, force: true });
+    const info = await stat(lockDirectory);
+    if (!record && Date.now() - info.mtimeMs < 30_000) throw new Error("Companion is starting. Try again shortly.");
+    await rm(lockDirectory, { recursive: true });
     await mkdir(lockDirectory, { mode: 0o700 });
   }
 };

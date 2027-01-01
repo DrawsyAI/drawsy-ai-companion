@@ -77,7 +77,7 @@ export class AcpAppServer {
     this.rpc = new StdioJsonRpc(name, this.onNotification, this.onRequest);
     this.rpc.start(command, args, {
       cwd,
-      env: acpEnvironment(session.engine),
+      env: acpEnvironment(session.engine, undefined, command),
       detached: session.isolateProcessGroup
     });
   }

@@ -12,7 +12,11 @@ Codex, OpenCode, Pi, and Oh My Pi discovery probes the user's PATH and login-she
 
 Antigravity runs through `agy acp`. Claude runs through the separately installed Claude ACP adapter. Companion negotiates ACP protocol version 1 and reads the agent's advertised capabilities, including image input and session loading. ACP protocol version 1 is a protocol contract, not a pinned Antigravity or Claude release.
 
+For Claude, Companion honors an explicit `CLAUDE_CODE_EXECUTABLE`. Otherwise it prefers the installed native Claude when it meets the installed adapter's declared `minimumClaudeCodeVersion`. If the native CLI is too old or its version cannot be checked, Companion leaves runtime selection to the adapter. That can use the adapter's bundled Claude and affect provider or login behavior. Older adapters without this metadata keep the native preference. An explicit override remains the user's choice and can produce an adapter compatibility error.
+
 Companion obtains model choices and session controls from each harness where its protocol exposes them. Optional controls differ between harnesses and releases.
+
+When Codex lacks an immediate settings-update method, Companion applies supported model, reasoning, speed, and mode selections on the next message in the same conversation. It does not replace the thread.
 
 ## Updating Companion
 
