@@ -1,6 +1,6 @@
 {
   "name": "@drawsy/companion",
-  "version": "0.1.42",
+  "version": "0.1.43",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.11.0",
@@ -30,7 +30,7 @@
     "package": "pnpm clean && pnpm build && electron-builder --publish never",
     "package:store": "pnpm clean && pnpm build && node scripts/package-store.mjs",
     "package:dir": "pnpm clean && pnpm build && electron-builder --dir",
-    "release": "pnpm clean && pnpm build && electron-builder --publish always",
+    "release": "gh workflow run npm-publish.yml --ref main -f auth_method=trusted",
     "prepack": "pnpm build"
   },
   "engines": {

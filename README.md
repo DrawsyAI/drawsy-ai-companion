@@ -1,53 +1,42 @@
 # Drawsy Companion
 
 [![CI](https://github.com/DrawsyAI/drawsy-ai-companion/actions/workflows/ci.yml/badge.svg)](https://github.com/DrawsyAI/drawsy-ai-companion/actions/workflows/ci.yml)
-[![Latest release](https://img.shields.io/github/v/release/DrawsyAI/drawsy-ai-companion?display_name=tag&sort=semver)](https://github.com/DrawsyAI/drawsy-ai-companion/releases/latest)
 [![npm version](https://img.shields.io/npm/v/%40drawsy%2Fcompanion?label=npm)](https://www.npmjs.com/package/@drawsy/companion)
 [![MIT License](https://img.shields.io/badge/license-MIT-685ED8.svg)](LICENSE)
 
-Drawsy Companion is the local desktop runtime that connects the Drawsy web client to local coding harnesses already installed on the user's device: Codex, OpenCode, Pi, Oh My Pi, Claude Code (ACP), Antigravity CLI and DeepSeek Harness.
+Drawsy Companion is the local runtime that connects the Drawsy web client to local coding harnesses already installed on the user's device: Codex, OpenCode, Pi, Oh My Pi, Claude Code (ACP), Antigravity CLI, and DeepSeek Harness.
 
-It is a bridge, not an AI engine, hosted backend, or cloud service. The desktop app keeps the local bridge available in the background, detects installed harnesses, starts a local session in the selected working directory when Drawsy requests one, and exposes the Drawsy MCP only to that session.
+It is a bridge, not an AI engine, hosted backend, or cloud service. Companion keeps the local bridge available in the background, detects installed harnesses, starts a local session in the selected working directory when Drawsy requests one, and exposes the Drawsy MCP only to that session.
 
-## Install from a terminal
+## Install
 
-Most people should install the desktop app. It does not need Node.js, npm, administrator access, or `sudo`:
-
-macOS (Apple Silicon) or Linux (x64):
+Requires Node.js 22 or later. Install [@drawsy/companion](https://www.npmjs.com/package/@drawsy/companion) with npm or Bun, then enable background startup:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/DrawsyAI/drawsy-ai-companion/main/scripts/install.sh | sh
+npm install --global --ignore-scripts @drawsy/companion@latest
+drawsy-companion setup
 ```
 
-Windows (64-bit), in Command Prompt or PowerShell:
+With Bun:
 
-```cmd
-winget install --id 9PD4MGJ9BW4F --source msstore
+```sh
+bun add --global --ignore-scripts @drawsy/companion@latest
+drawsy-companion setup
 ```
 
-The Store app is also available at [apps.microsoft.com/detail/9PD4MGJ9BW4F](https://apps.microsoft.com/detail/9PD4MGJ9BW4F). macOS/Linux use the GitHub installer command above. For people who want terminal-only background controls, the public npm package [@drawsy/companion](https://www.npmjs.com/package/@drawsy/companion) is also available. It requires Node.js 22 or later; install with npm, pnpm, or Bun, then run `drawsy-companion setup`. That starts the local server and enables startup when you sign in. The CLI does not install a harness or change its login flow.
+To run in the current terminal with npx:
 
-See [installation choices and CLI commands](docs/cli-install.md) for updates, background controls, and removal. Desktop app releases and npm package releases are separate GitHub workflows.
+```sh
+npx --yes --package @drawsy/companion@latest drawsy-companion serve
+```
 
-## Desktop downloads
+Keep that terminal open while using Drawsy. Use a global installation for startup at sign-in. With npm on Windows PowerShell, use `npm.cmd`, `npx.cmd`, and `drawsy-companion.cmd`.
 
-macOS and Linux installers are published on the [GitHub Releases page](https://github.com/DrawsyAI/drawsy-ai-companion/releases/latest). The Windows Store version is on the [Microsoft Store](https://apps.microsoft.com/detail/9PD4MGJ9BW4F).
+See [installation and CLI commands](docs/cli-install.md) for status checks, updates, and removal.
 
-| Platform | Release artifacts |
-| --- | --- |
-| macOS | `.dmg`, `.zip` |
-| Windows | Microsoft Store; unsigned `.exe` and `.zip` alternatives |
-| Linux | `.AppImage`, `.deb` |
+In your canvas, open the **Drawsy AI** panel and select a local agent and folder if prompted. Companion connects the session to that folder. If no local agent is available, **Use Sparx** lets you work online.
 
-The GitHub Windows `.exe` and `.zip` are unsigned and may show a security warning. The Store version is the recommended Windows install.
-
-Launch Drawsy AI Companion when you want to use local tools. Windows opens the status window on launch. On macOS and Linux, choose **Open status window** from the menu bar or tray. Companion listens only on loopback and does not start automatically when you sign in.
-
-Choose **Open Drawsy AI** to open https://drawsyai.com in your browser. **7 local agents** shows the tools Companion can detect on this computer and setup guides for missing tools. If no local agent is detected, you can also choose **Use Sparx** to work online. After installation, choose **Check again** or **Refresh engine status** in the tray menu.
-
-**Ready** means Companion found a local agent. **Connecting** appears when you open Drawsy AI from Companion. In your canvas, open the **Drawsy AI** panel and select a local agent and folder if prompted.
-
-**Connected** means a Drawsy client is subscribed to an authenticated local agent session. **Disconnected** appears when the last client leaves and a local agent is still available. Opening the panel again can reconnect using the saved folder. Closing the Companion window keeps it running. Choose **Quit Drawsy Companion** from the tray or menu bar to stop local access.
+**Connected** means a Drawsy client is subscribed to an authenticated local agent session. **Disconnected** appears when the last client leaves and a local agent is still available. Opening the panel again can reconnect using the saved folder.
 
 The companion does not install, bundle, or authenticate any harness. It reports whether each executable is detected; that status does not prove that the harness can start or that its provider account is configured. Sessions run in the selected folder as their working directory and use the harness's native profile, tools, login, and permission behavior. Companion does not impose an additional filesystem jail. Harness availability and runtime support can differ by operating system; detection alone is not a runtime compatibility claim.
 
@@ -102,7 +91,7 @@ Mermaid input is limited to 256 KiB UTF-8 and requires an `operationId`; `replac
 - surface-scoped Drawsy MCP;
 - local canvas context, image transfer, conversation state, and live-preview handoff;
 - cross-platform static checks and protocol tests; and
-- GitHub Actions packaging for macOS, Windows, and Linux.
+- npm package publishing through GitHub Actions.
 
 ### Not included
 
@@ -125,7 +114,7 @@ The detailed boundary is documented in [`FEATURE-BOUNDARY.md`](FEATURE-BOUNDARY.
 - `src/drawsy/*-binary.ts` — installed-engine resolution and version detection.
 - `src/drawsy/*.test.ts` — protocol, security-boundary, context, and lifecycle tests.
 - `.github/workflows/ci.yml` — static checks and tests on all three desktop operating systems.
-- `.github/workflows/release.yml` — tagged cross-platform packaging and GitHub Release publication.
+- `.github/workflows/npm-publish.yml` — package checks, tarball smoke tests, and npm publication.
 
 ## Development
 
@@ -153,46 +142,19 @@ corepack pnpm run start:mcp
 
 ## Packaging and releases
 
-Build locally without publishing:
+Build and check the npm package locally:
 
-```bash
-corepack pnpm run package
+```sh
+corepack pnpm run check
+node scripts/package-cli.mjs
+node scripts/smoke-cli.mjs
 ```
 
-`package:dir` creates an unpacked platform application for local inspection. `package` creates the installer artifacts in `release/` and never publishes them.
+The tarball is written to `release/cli/`. It contains the CLI, bridge, MCP, and bundled skills. It has no install hooks or Electron dependency.
 
-Pushing a version tag matching `v*` starts the release workflow. The workflow:
+After merging a version bump into `main`, run **Publish Companion CLI to npm** from the latest `main` commit. The workflow runs the checks and package smoke test, then publishes the tested tarball with provenance. npm, npx, and Bun use this same package.
 
-1. installs from the frozen lockfile on Ubuntu, macOS, and Windows;
-2. runs the complete static/test check on each runner;
-3. builds the native installer artifacts;
-4. generates `SHA256SUMS`; and
-5. publishes the artifacts to the corresponding GitHub Release.
-
-The release page is the end-user distribution surface: [Drawsy Companion Releases](https://github.com/DrawsyAI/drawsy-ai-companion/releases/latest).
-
-The macOS release job signs the app with an Apple Developer ID Application certificate and submits the preserved signed app to Apple with an App Store Connect Team API key. It waits up to 20 minutes for the normal notarization path, then staples and validates Apple's ticket before creating the public DMG and ZIP. The credentials are supplied only through GitHub Actions secrets; no certificate, private key, or account credential is stored in this repository.
-
-Configure these repository secrets before pushing a release tag:
-
-- `MAC_CSC_LINK` — one-line base64 of the password-protected Developer ID `.p12` bundle.
-- `MAC_CSC_KEY_PASSWORD` — the password protecting that `.p12` bundle.
-- `APPLE_API_KEY_BASE64` — one-line base64 of the App Store Connect Team API `.p8` key.
-- `APPLE_API_KEY_ID` — the 10-character Team API key ID.
-- `APPLE_API_ISSUER` — the App Store Connect issuer UUID.
-- `MAC_RECOVERY_ENCRYPTION_KEY` — a random high-entropy secret used only to encrypt resumable Mac release artifacts.
-
-The workflow reconstructs the `.p8` only in the macOS runner’s temporary directory, passes its path to `notarytool`, and fails before packaging if any Mac signing secret is missing. Before waiting on Apple, it preserves the signed app and notarization metadata in an encrypted GitHub Actions recovery artifact; the plaintext app and credentials are not exposed through the public repository. If Apple holds a submission longer than the bounded wait, do not rerun the release and create a duplicate submission. After Apple reports `Accepted`, run **Finalize Delayed macOS Release** with the source release workflow run ID; it restores the exact signed app, staples and validates the ticket, packages the DMG and ZIP, and publishes the complete release. Windows `.exe`/`.zip` and Linux artifacts remain unsigned. The Store package is built separately and submitted through Partner Center.
-
-The Store package workflow reads these repository variables with the identity values shown by Partner Center:
-
-- `STORE_APPX_IDENTITY_NAME` — the Store package identity name.
-- `STORE_APPX_PUBLISHER` — the exact Store publisher value.
-- `STORE_APPX_PUBLISHER_DISPLAY_NAME` — the publisher display name shown by Partner Center.
-
-These values are public package metadata, not signing credentials. Run **Build DrawsyAI Companion Store Package** from the current `main` branch to build only the Windows x64 package. It checks the package signature state and manifest name, identity, publisher, and version, then retains the `.appx` file as an Actions artifact for Partner Center upload. Microsoft handles package signing during Store certification. No Windows certificate or signing secret is required for Store distribution. The workflow does not submit the package to Partner Center.
-
-See [`.github/RELEASE_GUIDE.md`](.github/RELEASE_GUIDE.md) for the release steps and which steps still need a maintainer.
+See the [release guide](.github/RELEASE_GUIDE.md) and [npm publishing setup](docs/npm-publishing.md).
 
 ## Contributing
 

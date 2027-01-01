@@ -20,11 +20,11 @@ corepack pnpm install --frozen-lockfile
 corepack pnpm run check
 ```
 
-For packaging changes, also run the platform-appropriate package command and inspect the generated `release/` output:
+For CLI packaging changes, use Node.js 22 or later and Bun to test the installable tarball:
 
 ```bash
-corepack pnpm run package:dir
-corepack pnpm run package
+node scripts/package-cli.mjs
+node scripts/smoke-cli.mjs --bun
 ```
 
 The test suite is static/unit protocol coverage. It does not require browser automation or a running Drawsy web server.
