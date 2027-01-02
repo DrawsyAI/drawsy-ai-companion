@@ -51,11 +51,17 @@ export type LocalConversation = {
 };
 
 type StoredConversation = LocalConversation & {
+  lastRun?: ConversationRun;
   fastDiagramMessages?: string[];
   activity?: ReturnType<typeof readHarnessActivity>;
 };
 
-const publicConversation = ({ fastDiagramMessages: _fastDiagramMessages, activity: _activity, ...conversation }: StoredConversation) =>
+export type ConversationRun = {
+  status: "running" | "needs_input" | "completed" | "failed" | "interrupted" | "stopped";
+  updatedAt: number;
+};
+
+const publicConversation = ({ fastDiagramMessages: _fastDiagramMessages, activity: _activity, lastRun: _lastRun, ...conversation }: StoredConversation) =>
   conversation;
 
 type StoreData = {
@@ -144,11 +150,23 @@ const readConversation = (value: unknown): StoredConversation | null => {
     updatedAt: record.updatedAt,
     messageCount: Math.max(0, Math.floor(record.messageCount)),
     activity: readHarnessActivity(record.activity),
+    lastRun: readRun(record.lastRun),
     ...(Array.isArray(record.fastDiagramMessages) ? { fastDiagramMessages: record.fastDiagramMessages.filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 512) } : {}),
     workspacePath:
       typeof record.workspacePath === "string" ? record.workspacePath : null,
     codexThreadId: typeof record.codexThreadId === "string" ? record.codexThreadId : null,
     openCodeSessionId: typeof record.openCodeSessionId === "string" ? record.openCodeSessionId : null
+  };
+};
+
+const readRun = (value: unknown): ConversationRun | undefined => {
+  if (!value || typeof value !== "object") return undefined;
+  const run = value as Record<string, unknown>;
+  if (!["running", "needs_input", "completed", "failed", "interrupted", "stopped"].includes(String(run.status)) ||
+      typeof run.updatedAt !== "number" || !Number.isFinite(run.updatedAt)) return undefined;
+  return {
+    status: run.status === "running" || run.status === "needs_input" ? "interrupted" : run.status as ConversationRun["status"],
+    updatedAt: run.updatedAt
   };
 };
 
@@ -294,6 +312,20 @@ export class LocalConversationStore {
     await this.loaded;
     const conversation = this.data.conversations.find((item) => item.id === id);
     return conversation ? publicConversation(conversation) : null;
+  }
+
+  async canvasActivity(canvasIds: Set<string>) {
+    await this.loaded;
+    await this.writeQueue;
+    return this.data.conversations.filter((item) => item.canvasId && canvasIds.has(item.canvasId))
+      .map((item) => ({ id: item.id, canvasId: item.canvasId!, updatedAt: item.updatedAt, lastRun: item.lastRun }));
+  }
+
+  async recordRun(id: string, status: ConversationRun["status"]) {
+    return this.mutate(() => {
+      const conversation = this.data.conversations.find((item) => item.id === id);
+      if (conversation) conversation.lastRun = { status, updatedAt: Date.now() };
+    });
   }
 
   async upsert(input: Omit<LocalConversation, "codexThreadId" | "openCodeSessionId">) {
