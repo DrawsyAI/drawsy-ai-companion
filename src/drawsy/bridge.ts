@@ -1,4 +1,6 @@
 import { FastDiagramOutput } from "./fast-diagram-output.js";
+import { canvasActivitySnapshot } from "./canvas-activity.js";
+import type { ConversationRun } from "./local-conversation-store.js";
 import { AcpAppServer } from "./acp-app-server.js";
 import { isAcpEngine } from "./acp-binary.js";
 import { QUESTION_TOOL_TIMEOUT_MS, questionToolInput, type QuestionToolReply } from "./question-tool.js";
@@ -588,6 +590,12 @@ export const createDrawsyBridge = (
   const conversationSessions = new Map<string, Session>();
   const conversationStartLocks = new Map<string, Promise<void>>();
   const localConversations = new LocalConversationStore();
+  const recordSessionRun = (session: Session, status: ConversationRun["status"]) => {
+    if (session.conversationId) void localConversations.recordRun(session.conversationId, status)
+      .catch(() => console.warn("Drawsy could not save the latest run status."));
+  };
+  const endedRunStatus = (status: string): ConversationRun["status"] | null => status === "completed" ? "completed" : status === "failed" ? "failed" :
+    ["interrupted", "cancelled", "stopped"].includes(status) ? "stopped" : null;
   const emit = (session: Session, event: BridgeEvent) => {
     if (event.type === "question.request" && !session.activeTurnId) {
       void settleQuestion(session.agent, event.data.requestId, {}, true).catch((error) =>
@@ -645,6 +653,13 @@ export const createDrawsyBridge = (
           update.output === previous.output) return;
       session.subagents.set(update.id, update);
       event = { type: "subagent.updated", data: update };
+    }
+    if (event.type === "question.request") recordSessionRun(session, "needs_input");
+    else if (event.type === "question.resolved" && session.activeTurnId) recordSessionRun(session, "running");
+    else if (event.type === "error") recordSessionRun(session, "failed");
+    else if (event.type === "turn.status") {
+      const status = endedRunStatus(event.data.status);
+      if (status) recordSessionRun(session, status);
     }
     session.touchedAt = Date.now();
     if (event.type === "question.request") session.pendingQuestions.set(event.data.requestId, event.data);
@@ -2003,6 +2018,24 @@ export const createDrawsyBridge = (
         return;
       }
 
+      if (request.method === "GET" && url.pathname === "/v1/canvas-activity") {
+        const ids = url.searchParams.getAll("canvasId");
+        if (!ids.length || ids.length > 500 || ids.some((id) => !id || id.length > 512)) {
+          throw new BridgeRequestError(400, "canvas_ids_invalid", "Choose between one and 500 canvases.");
+        }
+        const selected = new Set(ids);
+        const tasks = (await localConversations.canvasActivity(selected)).map((conversation) => {
+          const session = conversationSessions.get(conversation.id);
+          const status = session?.pendingQuestions.size ? "needs_input" : session?.activeTurnId ? "running" :
+            session?.lastTurnStatus ? endedRunStatus(session.lastTurnStatus.status) :
+              conversation.lastRun?.status === "running" || conversation.lastRun?.status === "needs_input" ? "interrupted" : conversation.lastRun?.status ?? null;
+          return { ...conversation, status, updatedAt: Math.max(conversation.updatedAt, conversation.lastRun?.updatedAt ?? 0, session?.touchedAt ?? 0) };
+        });
+        response.setHeader("cache-control", "no-store");
+        json(response, 200, canvasActivitySnapshot([...selected], tasks));
+        return;
+      }
+
       if (request.method === "GET" && url.pathname === "/v1/conversations") {
         const scope = url.searchParams.get("scope");
         const canvasId = url.searchParams.get("canvasId");
@@ -2748,6 +2781,7 @@ export const createDrawsyBridge = (
         session.activeTurnId = typeof body.turnId === "string" ? body.turnId : randomUUID();
         session.lastTurnStatus = { turnId: session.activeTurnId, status: "inProgress" };
         session.turnStartPending = true;
+        recordSessionRun(session, "running");
         try {
           let prompt = command ? command.text : message;
           if (body.browserTabIds !== undefined) {
@@ -2799,6 +2833,7 @@ export const createDrawsyBridge = (
           session.activeGenerationMode = null;
           session.activeTurnId = null;
           session.lastTurnStatus = null;
+          recordSessionRun(session, "failed");
           session.activeDrawMode = false;
           throw error;
         } finally {
